@@ -1,0 +1,37 @@
+@import "tailwindcss";
+
+@layer utilities {
+  .liquid-glass {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.88), rgba(30, 41, 59, 0.82));
+    backdrop-filter: blur(18px) saturate(170%);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    box-shadow: 0 10px 30px -10px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  .neu-card {
+    background: #e6ecf5;
+    border-radius: 22px;
+    box-shadow: 7px 7px 16px #c6d0df, -7px -7px 16px #ffffff;
+  }
+
+  .skeuo-bench {
+    background: linear-gradient(180deg, #fffdf7 0%, #f5ebd6 100%);
+    border: 1px solid #e2cfa8;
+    box-shadow: 0 6px 14px -6px rgba(92, 64, 24, 0.2), 0 3px 0 #d6bc8b;
+    content-visibility: auto;
+    contain-intrinsic-size: 115px;
+  }
+}
+
+/* Mobile smooth performance override */
+@media (max-width: 768px) {
+  .liquid-glass {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(15, 23, 42, 0.96) !important;
+  }
+  .neu-card,
+  .skeuo-bench {
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08) !important;
+  }
+}
