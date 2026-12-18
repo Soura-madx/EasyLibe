@@ -13,8 +13,8 @@ const StaffManagement = lazy(() => import('./pages/StaffManagement.jsx'));
 const Settings = lazy(() => import('./pages/Settings.jsx'));
 
 const Loader = () => (
-  <div className="flex min-h-screen items-center justify-center">
-    <Loader2 className="animate-spin text-indigo-600" size={28} />
+  <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC]">
+    <Loader2 className="animate-spin text-slate-600" size={26} />
   </div>
 );
 
@@ -53,13 +53,14 @@ export default function App() {
                 }
               />
               <Route
-                path="/students"
+                path="/vacated"
                 element={
                   <TenantGuard>
                     <Students />
                   </TenantGuard>
                 }
               />
+              <Route path="/students" element={<Navigate to="/vacated" replace />} />
               <Route
                 path="/payments"
                 element={
