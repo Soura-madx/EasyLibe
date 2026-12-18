@@ -54,7 +54,13 @@ export default function Dashboard() {
         method: 'POST',
         body: { branch_id: activeBranchId },
       });
-      toast.ok(`Bulk reminders done: ${r.sent} sent, ${r.failed} failed (Total: ${r.total})`);
+      if (r.skipped) {
+  toast.err(`Skipped: ${r.reason}`);
+} else {
+  toast.ok(
+    `Sent: ${r.sent}, Failed: ${r.failed}, Already reminded: ${r.alreadyReminded ?? 0}, Out of range: ${r.outOfRange ?? 0}`
+  );
+}
     } catch (err) {
       toast.err(err.message);
     } finally {
