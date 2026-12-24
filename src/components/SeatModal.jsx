@@ -8,11 +8,14 @@ import {
   ChevronRight,
   ArrowLeft,
   Tag,
+  Clock,
+  Hash,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
 import StudentDetailModal from './StudentDetailModal.jsx';
+import ShiftBlocksEditor from './ShiftBlocksEditor.jsx';
 import {
   addDaysInput,
   addMonthsInput,
@@ -31,6 +34,7 @@ const DOT_COLOR = {
   expiring: 'bg-amber-400',
   expired: 'bg-rose-500',
   demo: 'bg-sky-500',
+  pending: 'bg-amber-500',
 };
 
 function getInitials(name) {
@@ -48,7 +52,6 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const labels = spaceLabels(library?.business_type);
 
   const [seat, setSeat] = useState(initialSeat);
-  // Keep local seat synced when parent Dashboard refreshes (e.g. after edit/shift/vacate)
   useEffect(() => {
     if (initialSeat) setSeat(initialSeat);
   }, [initialSeat]);
@@ -86,14 +89,21 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
     ? [0]
     : freeStarts(seat?.hours || Array(24).fill(null), defaultDur);
 
-  const [form, setForm] = useState(() => {
+  const makeInitialForm = () => {
     const join = todayInput();
+    const freshStarts = nonReservedMode
+      ? [0]
+      : freeStarts(seat?.hours || Array(24).fill(null), defaultDur);
     return {
       name: '',
       phone: '',
       is_demo: false,
+      admission_mode: 'paid', // 'paid' | 'pending'
+      physical_seat_number: nonReservedMode ? '' : String(seat?.seat_number ?? ''),
+      use_split_shift: false,
+      shift_blocks: [{ start_hour: freshStarts[0] ?? 6, duration_hours: Math.min(6, defaultDur) }],
       duration_hours: defaultDur,
-      start_hour: defaultStarts[0] ?? 0,
+      start_hour: freshStarts[0] ?? 0,
       plan_months: 1,
       offerIdx: '',
       include_reg_fee: configuredRegFee > 0,
@@ -102,8 +112,20 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
       join_date: join,
       expiry_date: addMonthsInput(join, 1),
     };
-  });
+  };
+
+  const [form, setForm] = useState(makeInitialForm);
   const [busy, setBusy] = useState(false);
+
+  // Sync physical seat number if parent switches seat
+  useEffect(() => {
+    if (!nonReservedMode && seat?.seat_number != null) {
+      setForm((p) => ({
+        ...p,
+        physical_seat_number: p.physical_seat_number || String(seat.seat_number),
+      }));
+    }
+  }, [nonReservedMode, seat?.seat_number]);
 
   const starts = useMemo(
     () =>
@@ -114,10 +136,28 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   );
 
   useEffect(() => {
-    if (!nonReservedMode && starts.length > 0 && !starts.includes(Number(form.start_hour))) {
+    if (
+      !nonReservedMode &&
+      !form.use_split_shift &&
+      starts.length > 0 &&
+      !starts.includes(Number(form.start_hour))
+    ) {
       setForm((p) => ({ ...p, start_hour: starts[0] }));
     }
-  }, [starts, nonReservedMode, form.start_hour]);
+  }, [starts, nonReservedMode, form.use_split_shift, form.start_hour]);
+
+  const splitTotalHours = useMemo(
+    () =>
+      (form.shift_blocks || []).reduce(
+        (sum, b) => sum + (Number(b.duration_hours) || 0),
+        0
+      ),
+    [form.shift_blocks]
+  );
+
+  const effectiveDuration = form.use_split_shift
+    ? splitTotalHours || Number(form.duration_hours)
+    : Number(form.duration_hours);
 
   const safeMonths = Math.max(1, Number(form.plan_months) || 1);
   const monthlyRate = getPlanFee(form.duration_hours, nonReservedMode);
@@ -153,7 +193,6 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
       ? evaluatedOffers.find((e) => String(e.idx) === String(form.offerIdx) && e.eligible) || null
       : null;
 
-  // Auto-sync editable fee when demo / duration / months / offer changes
   useEffect(() => {
     if (form.is_demo) {
       setForm((p) => ({ ...p, offerIdx: '', fee_amount: '0' }));
@@ -172,12 +211,14 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const feeNum = Math.max(0, Number(form.fee_amount) || 0);
   const discountAmount = form.is_demo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
+  const isPendingMode = !form.is_demo && form.admission_mode === 'pending';
 
   const toggleDemo = (checked) => {
     if (checked) {
       setForm((p) => ({
         ...p,
         is_demo: true,
+        admission_mode: 'paid',
         offerIdx: '',
         include_reg_fee: false,
         fee_amount: '0',
@@ -203,60 +244,74 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   };
 
   const resetForm = () => {
-    const join = todayInput();
-    const freshStarts = nonReservedMode
-      ? [0]
-      : freeStarts(seat?.hours || Array(24).fill(null), defaultDur);
-    setForm({
-      name: '',
-      phone: '',
-      is_demo: false,
-      duration_hours: defaultDur,
-      start_hour: freshStarts[0] ?? 0,
-      plan_months: 1,
-      offerIdx: '',
-      include_reg_fee: configuredRegFee > 0,
-      fee_amount: String(getPlanFee(defaultDur, nonReservedMode)),
-      payment_mode: 'Cash',
-      join_date: join,
-      expiry_date: addMonthsInput(join, 1),
-    });
+    setForm(makeInitialForm());
   };
 
   const assign = async (e) => {
     e.preventDefault();
-    if (!nonReservedMode && starts.length === 0) {
+
+    if (!nonReservedMode && !form.use_split_shift && starts.length === 0) {
       toast.err(`No free ${form.duration_hours}h window on this ${labels.unit.toLowerCase()}.`);
+      return;
+    }
+
+    if (form.use_split_shift && (!form.shift_blocks || form.shift_blocks.length === 0)) {
+      toast.err('Add at least one split shift slot.');
+      return;
+    }
+
+    const physicalNum = form.physical_seat_number.trim();
+    if (!nonReservedMode && physicalNum !== '' && (!/^\d+$/.test(physicalNum) || Number(physicalNum) <= 0)) {
+      toast.err('Enter a valid positive physical seat number.');
       return;
     }
 
     setBusy(true);
     try {
+      const payload = {
+        branch_id: activeBranchId,
+        seat_type: nonReservedMode ? 'non_reserved' : 'reserved',
+        seat_id: nonReservedMode ? null : seat._id,
+        ...(nonReservedMode
+          ? {}
+          : {
+              physical_seat_number: physicalNum ? Number(physicalNum) : Number(seat.seat_number),
+              seat_number: physicalNum ? Number(physicalNum) : Number(seat.seat_number),
+            }),
+        name: form.name.trim(),
+        phone: form.phone,
+        is_demo: form.is_demo,
+        admission_mode: isPendingMode ? 'pending' : 'paid',
+        payment_status: isPendingMode ? 'pending' : 'paid',
+        duration_hours: effectiveDuration,
+        start_hour: nonReservedMode
+          ? 0
+          : form.use_split_shift
+          ? Number(form.shift_blocks[0]?.start_hour ?? 0)
+          : Number(form.start_hour),
+        ...(form.use_split_shift
+          ? { shift_blocks: form.shift_blocks }
+          : {}),
+        plan_months: form.is_demo ? 1 : safeMonths,
+        fee_amount: feeNum,
+        registration_fee: regFeeApplied,
+        offer_label: selectedOffer?.offer?.label || '',
+        discount_amount: discountAmount,
+        payment_mode: form.payment_mode,
+        join_date: form.join_date,
+        expiry_date: form.expiry_date,
+      };
+
       const res = await api('/students', {
         method: 'POST',
-        body: {
-          branch_id: activeBranchId,
-          seat_type: nonReservedMode ? 'non_reserved' : 'reserved',
-          seat_id: nonReservedMode ? null : seat._id,
-          name: form.name.trim(),
-          phone: form.phone,
-          is_demo: form.is_demo,
-          duration_hours: Number(form.duration_hours),
-          start_hour: nonReservedMode ? 0 : Number(form.start_hour),
-          plan_months: form.is_demo ? 1 : safeMonths,
-          fee_amount: feeNum,
-          registration_fee: regFeeApplied,
-          offer_label: selectedOffer?.offer?.label || '',
-          discount_amount: discountAmount,
-          payment_mode: form.payment_mode,
-          join_date: form.join_date,
-          expiry_date: form.expiry_date,
-        },
+        body: payload,
       });
       if (res.seat) setSeat(res.seat);
       if (onChanged) onChanged();
       toast.ok(
-        res.receipt_sent
+        isPendingMode
+          ? `${form.name} added as Pending approval.`
+          : res.receipt_sent
           ? `${form.name} assigned & WhatsApp receipt sent.`
           : `${form.name} assigned successfully.`
       );
@@ -345,39 +400,53 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     No {labels.members.toLowerCase()} currently on this {labels.unit.toLowerCase()}.
                   </div>
                 ) : (
-                <div className="space-y-2">
-                  {(seat?.students || []).map((st) => {
-                    const statusKey =
-                      st.is_demo && st.color_status !== 'expired'
-                        ? 'demo'
-                        : st.color_status || 'active';
-                    return (
-                      <button
-                        key={st._id}
-                        type="button"
-                        onClick={() => setDetailStudentId(st._id)}
-                        className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-3.5 py-3 text-left transition hover:border-slate-400 hover:bg-slate-50/70 active:scale-[0.99]"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700 transition group-hover:bg-slate-900 group-hover:text-white">
-                            {getInitials(st.name)}
-                          </span>
-                          <span className="truncate text-sm font-semibold text-slate-900">
-                            {st.name}
-                          </span>
-                        </div>
+                  <div className="space-y-2">
+                    {(seat?.students || []).map((st) => {
+                      const statusKey =
+                        st.status === 'pending' || st.payment_status === 'pending'
+                          ? 'pending'
+                          : st.is_demo && st.color_status !== 'expired'
+                          ? 'demo'
+                          : st.color_status || 'active';
+                      return (
+                        <button
+                          key={st._id}
+                          type="button"
+                          onClick={() => setDetailStudentId(st._id)}
+                          className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-3.5 py-3 text-left transition hover:border-slate-400 hover:bg-slate-50/70 active:scale-[0.99]"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700 transition group-hover:bg-slate-900 group-hover:text-white">
+                              {getInitials(st.name)}
+                            </span>
+                            <div className="min-w-0">
+                              <span className="block truncate text-sm font-semibold text-slate-900">
+                                {st.name}
+                              </span>
+                              {st.seat_number && String(st.seat_number) !== String(seat?.seat_number) && (
+                                <span className="text-[10px] font-medium text-slate-500">
+                                  Physical Seat #{st.seat_number}
+                                </span>
+                              )}
+                            </div>
+                          </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
-                          <span className={`h-2 w-2 rounded-full ${DOT_COLOR[statusKey]}`} />
-                          <ChevronRight
-                            size={16}
-                            className="text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-700"
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {statusKey === 'pending' && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Pending
+                              </span>
+                            )}
+                            <span className={`h-2 w-2 rounded-full ${DOT_COLOR[statusKey]}`} />
+                            <ChevronRight
+                              size={16}
+                              className="text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-700"
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
 
                 {can('can_assign_student') && !seat?.is_fully_occupied && (
@@ -396,7 +465,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
               </div>
             )}
 
-            {/* View 2: Full New Admission Form (Months, Offers, Reg Fee, Mode, Demo) */}
+            {/* View 2: Full New Admission Form */}
             {(showAddForm || nonReservedMode) &&
               can('can_assign_student') &&
               (nonReservedMode || !seat?.is_fully_occupied) && (
@@ -417,6 +486,34 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                       </label>
                     )}
                   </div>
+
+                  {/* Admission Mode: Paid vs Pending Approval */}
+                  {!form.is_demo && (
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, admission_mode: 'paid' }))}
+                        className={`rounded-md py-1.5 text-xs font-medium transition ${
+                          form.admission_mode === 'paid'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Paid Admission
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, admission_mode: 'pending' }))}
+                        className={`rounded-md py-1.5 text-xs font-medium transition ${
+                          form.admission_mode === 'pending'
+                            ? 'bg-amber-100 text-amber-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Pending / Trial
+                      </button>
+                    </div>
+                  )}
 
                   {/* Name & Phone */}
                   <div className="space-y-2.5">
@@ -440,10 +537,50 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     />
                   </div>
 
-                  {/* Shift Duration + Start Slot */}
-                  <div className={`grid gap-2.5 ${!nonReservedMode && Number(form.duration_hours) < 24 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                  {/* Physical Seat Number (Quota Lock stays on seat._id) */}
+                  {!nonReservedMode && (
                     <div>
-                      <label className={labelCls}>Shift Duration</label>
+                      <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <Hash size={11} /> Physical {labels.unit} Number (optional override, e.g. 39)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={9999}
+                        className={`${inputCls} tabular-nums`}
+                        placeholder={String(seat?.seat_number ?? '')}
+                        value={form.physical_seat_number}
+                        onChange={(e) =>
+                          setForm({ ...form, physical_seat_number: e.target.value })
+                        }
+                      />
+                    </div>
+                  )}
+
+                  {/* Shift Mode Toggle (Normal vs Split Shifts) */}
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
+                        <Clock size={13} className="text-slate-500" /> Shift Timing
+                      </span>
+                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                        <input
+                          type="checkbox"
+                          className="accent-slate-900"
+                          checked={form.use_split_shift}
+                          onChange={(e) =>
+                            setForm((p) => ({
+                              ...p,
+                              use_split_shift: e.target.checked,
+                            }))
+                          }
+                        />
+                        Split Shift
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className={labelCls}>Shift Plan (for fee rate)</label>
                       <select
                         className={inputCls}
                         value={form.duration_hours}
@@ -465,33 +602,43 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                       </select>
                     </div>
 
-                    {!nonReservedMode && Number(form.duration_hours) < 24 && (
-                      <div>
-                        <label className={labelCls}>Time Slot</label>
-                        {starts.length === 0 ? (
-                          <div className="flex h-10 items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-800">
-                            No free slot
-                          </div>
-                        ) : (
-                          <select
-                            className={inputCls}
-                            value={form.start_hour}
-                            onChange={(e) =>
-                              setForm({ ...form, start_hour: Number(e.target.value) })
-                            }
-                          >
-                            {starts.map((s) => (
-                              <option key={s} value={s}>
-                                {fmtHour(s)} – {fmtHour(s + Number(form.duration_hours))}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </div>
+                    {form.use_split_shift ? (
+                      <ShiftBlocksEditor
+                        blocks={form.shift_blocks}
+                        onChange={(nextBlocks) =>
+                          setForm((p) => ({ ...p, shift_blocks: nextBlocks }))
+                        }
+                      />
+                    ) : (
+                      !nonReservedMode &&
+                      Number(form.duration_hours) < 24 && (
+                        <div>
+                          <label className={labelCls}>Time Slot</label>
+                          {starts.length === 0 ? (
+                            <div className="flex h-10 items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-800">
+                              No free slot
+                            </div>
+                          ) : (
+                            <select
+                              className={inputCls}
+                              value={form.start_hour}
+                              onChange={(e) =>
+                                setForm({ ...form, start_hour: Number(e.target.value) })
+                              }
+                            >
+                              {starts.map((s) => (
+                                <option key={s} value={s}>
+                                  {fmtHour(s)} – {fmtHour(s + Number(form.duration_hours))}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </div>
+                      )
                     )}
                   </div>
 
-                  {/* Months Selector (matches Renew Plan!) */}
+                  {/* Months Selector */}
                   {!form.is_demo && (
                     <div>
                       <label className={labelCls}>Plan Duration (Months)</label>
@@ -523,7 +670,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     </div>
                   )}
 
-                  {/* Apply Offer Dropdown (both new_only & general offers allowed for admission) */}
+                  {/* Apply Offer Dropdown */}
                   {!form.is_demo && evaluatedOffers.length > 0 && (
                     <div>
                       <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
@@ -584,7 +731,9 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                       />
                     </div>
                     <div>
-                      <label className={labelCls}>Payment Mode</label>
+                      <label className={labelCls}>
+                        {isPendingMode ? 'Expected Mode' : 'Payment Mode'}
+                      </label>
                       <div className="grid h-10 grid-cols-3 gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
                         {['Cash', 'UPI', 'Bank'].map((m) => (
                           <button
@@ -641,13 +790,20 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
 
                   {/* Total Summary */}
                   {!form.is_demo && (
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
-                      <span className="text-slate-500">
+                    <div
+                      className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs ${
+                        isPendingMode
+                          ? 'border-amber-200 bg-amber-50 text-amber-900'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      <span>
+                        {isPendingMode ? 'Pending approval · ' : ''}
                         {safeMonths} mo · {fmtINR(feeNum)}
                         {regFeeApplied > 0 ? ` + ${fmtINR(regFeeApplied)} reg` : ''} ·{' '}
                         {form.payment_mode}
                       </span>
-                      <span className="text-sm font-semibold text-slate-900 tabular-nums">
+                      <span className="text-sm font-semibold tabular-nums">
                         {fmtINR(totalPayable)}
                       </span>
                     </div>
@@ -655,12 +811,21 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
 
                   <button
                     type="submit"
-                    disabled={busy || (!nonReservedMode && starts.length === 0)}
-                    className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 text-sm font-medium text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={
+                      busy ||
+                      (!nonReservedMode && !form.use_split_shift && starts.length === 0)
+                    }
+                    className={`flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-medium text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                      isPendingMode
+                        ? 'bg-amber-600 hover:bg-amber-700'
+                        : 'bg-slate-900 hover:bg-slate-800'
+                    }`}
                   >
                     {busy && <Loader2 size={15} className="animate-spin" />}
                     {form.is_demo
                       ? `Start ${demoDays}-Day Demo`
+                      : isPendingMode
+                      ? `Save Pending Admission · ${fmtINR(totalPayable)}`
                       : `Confirm Admission · ${fmtINR(totalPayable)}`}
                   </button>
                 </form>
@@ -669,7 +834,6 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
         </div>
       </div>
 
-      {/* Clicking any student name opens StudentDetailModal cleanly above SeatModal */}
       {detailStudentId && (
         <StudentDetailModal
           studentId={detailStudentId}

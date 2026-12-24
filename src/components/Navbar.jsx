@@ -10,6 +10,7 @@ import {
   Building2,
   BookOpen,
   ChevronDown,
+  ClipboardList,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { spaceLabels } from '../utils.js';
@@ -40,6 +41,7 @@ export default function Navbar() {
   const labels = spaceLabels(library?.business_type);
   const navItems = [
     { to: '/', label: `${labels.unit} Map`, shortLabel: 'Map', icon: LayoutGrid, show: true },
+    { to: '/enquiries', label: 'Enquiries', shortLabel: 'Enquiries', icon: ClipboardList, show: true },
     { to: '/vacated', label: 'Vacated', shortLabel: 'Vacated', icon: UserX, show: true },
     { to: '/payments', label: 'Payments', shortLabel: 'Payments', icon: IndianRupee, show: can('can_view_payments') },
     {

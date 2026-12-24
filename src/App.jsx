@@ -7,6 +7,7 @@ import { ToastProvider } from './components/Toast.jsx';
 const Login = lazy(() => import('./pages/Login.jsx'));
 const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard.jsx'));
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
+const Enquiries = lazy(() => import('./pages/Enquiries.jsx'));
 const Students = lazy(() => import('./pages/Students.jsx'));
 const Payments = lazy(() => import('./pages/Payments.jsx'));
 const StaffManagement = lazy(() => import('./pages/StaffManagement.jsx'));
@@ -49,6 +50,14 @@ export default function App() {
                 element={
                   <TenantGuard>
                     <Dashboard />
+                  </TenantGuard>
+                }
+              />
+              <Route
+                path="/enquiries"
+                element={
+                  <TenantGuard>
+                    <Enquiries />
                   </TenantGuard>
                 }
               />
