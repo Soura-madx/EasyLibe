@@ -85,9 +85,6 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   };
 
   const defaultDur = Number(plans[0]?.hours || 12);
-  const defaultStarts = nonReservedMode
-    ? [0]
-    : freeStarts(seat?.hours || Array(24).fill(null), defaultDur);
 
   const makeInitialForm = () => {
     const join = todayInput();
@@ -117,7 +114,6 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const [form, setForm] = useState(makeInitialForm);
   const [busy, setBusy] = useState(false);
 
-  // Sync physical seat number if parent switches seat
   useEffect(() => {
     if (!nonReservedMode && seat?.seat_number != null) {
       setForm((p) => ({
@@ -146,6 +142,8 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
     }
   }, [starts, nonReservedMode, form.use_split_shift, form.start_hour]);
 
+  const isSplitActive = !nonReservedMode && form.use_split_shift;
+
   const splitTotalHours = useMemo(
     () =>
       (form.shift_blocks || []).reduce(
@@ -155,7 +153,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
     [form.shift_blocks]
   );
 
-  const effectiveDuration = form.use_split_shift
+  const effectiveDuration = isSplitActive
     ? splitTotalHours || Number(form.duration_hours)
     : Number(form.duration_hours);
 
@@ -250,12 +248,12 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const assign = async (e) => {
     e.preventDefault();
 
-    if (!nonReservedMode && !form.use_split_shift && starts.length === 0) {
+    if (!nonReservedMode && !isSplitActive && starts.length === 0) {
       toast.err(`No free ${form.duration_hours}h window on this ${labels.unit.toLowerCase()}.`);
       return;
     }
 
-    if (form.use_split_shift && (!form.shift_blocks || form.shift_blocks.length === 0)) {
+    if (isSplitActive && (!form.shift_blocks || form.shift_blocks.length === 0)) {
       toast.err('Add at least one split shift slot.');
       return;
     }
@@ -286,12 +284,10 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
         duration_hours: effectiveDuration,
         start_hour: nonReservedMode
           ? 0
-          : form.use_split_shift
+          : isSplitActive
           ? Number(form.shift_blocks[0]?.start_hour ?? 0)
           : Number(form.start_hour),
-        ...(form.use_split_shift
-          ? { shift_blocks: form.shift_blocks }
-          : {}),
+        ...(isSplitActive ? { shift_blocks: form.shift_blocks } : {}),
         plan_months: form.is_demo ? 1 : safeMonths,
         fee_amount: feeNum,
         registration_fee: regFeeApplied,
@@ -388,7 +384,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
 
           {/* Body */}
           <div className="flex-1 overflow-y-auto p-5 pb-8">
-            {/* View 1: Clean Clickable Names List + Add Student Button */}
+            {/* View 1: Clean Clickable Names List */}
             {!showAddForm && !nonReservedMode && (
               <div className="space-y-3">
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
@@ -537,7 +533,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     />
                   </div>
 
-                  {/* Physical Seat Number (Quota Lock stays on seat._id) */}
+                  {/* Physical Seat Number (Reserved only) */}
                   {!nonReservedMode && (
                     <div>
                       <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
@@ -557,26 +553,28 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     </div>
                   )}
 
-                  {/* Shift Mode Toggle (Normal vs Split Shifts) */}
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                  {/* Shift Timing (Split Shift ONLY for Reserved seats) */}
+                  <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
                     <div className="flex items-center justify-between">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700">
                         <Clock size={13} className="text-slate-500" /> Shift Timing
                       </span>
-                      <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
-                        <input
-                          type="checkbox"
-                          className="accent-slate-900"
-                          checked={form.use_split_shift}
-                          onChange={(e) =>
-                            setForm((p) => ({
-                              ...p,
-                              use_split_shift: e.target.checked,
-                            }))
-                          }
-                        />
-                        Split Shift
-                      </label>
+                      {!nonReservedMode && (
+                        <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-600">
+                          <input
+                            type="checkbox"
+                            className="accent-slate-900"
+                            checked={form.use_split_shift}
+                            onChange={(e) =>
+                              setForm((p) => ({
+                                ...p,
+                                use_split_shift: e.target.checked,
+                              }))
+                            }
+                          />
+                          Split Shift
+                        </label>
+                      )}
                     </div>
 
                     <div>
@@ -602,7 +600,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                       </select>
                     </div>
 
-                    {form.use_split_shift ? (
+                    {isSplitActive ? (
                       <ShiftBlocksEditor
                         blocks={form.shift_blocks}
                         onChange={(nextBlocks) =>
@@ -813,7 +811,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     type="submit"
                     disabled={
                       busy ||
-                      (!nonReservedMode && !form.use_split_shift && starts.length === 0)
+                      (!nonReservedMode && !isSplitActive && starts.length === 0)
                     }
                     className={`flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-medium text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       isPendingMode
