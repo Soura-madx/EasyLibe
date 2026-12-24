@@ -27,11 +27,10 @@ import {
   fmtHour,
   fmtINR,
   freeStarts,
-  slotLabel,
   spaceLabels,
   waStatusLink,
 } from '../utils.js';
-import { getShiftTimingText, getShiftHoursText } from '../utils/studentFormat.js';
+import { getShiftHoursText, getShiftTimingText } from '../utils/studentFormat.js';
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
 
@@ -97,6 +96,13 @@ function freeStartsForStudent(seat, duration, excludeStudentId) {
   return freeStarts(filteredHours, dur);
 }
 
+function formatStudentShift(student) {
+  if (!student) return '—';
+  const timing = getShiftTimingText(student);
+  const hrs = getShiftHoursText(student);
+  return timing === '24h Full Day' ? timing : `${timing} (${hrs})`;
+}
+
 export default function StudentDetailModal({
   studentId,
   onClose,
@@ -152,7 +158,7 @@ export default function StudentDetailModal({
   const [paymentMode, setPaymentMode] = useState('Cash');
   const [renewBusy, setRenewBusy] = useState(false);
 
-  // Shared Shift/Seat Picker state (used by Renew's changeShift toggle AND dedicated Shift tab)
+  // Shared Shift/Seat Picker state
   const [changeShiftInRenew, setChangeShiftInRenew] = useState(false);
   const [nextSeatType, setNextSeatType] = useState('reserved');
   const [nextDuration, setNextDuration] = useState(12);
@@ -203,7 +209,6 @@ export default function StudentDetailModal({
   const canEdit = Boolean(student && can('can_assign_student'));
   const canVacate = Boolean(student && student.status === 'active' && can('can_vacate_student'));
 
-  // Sync defaults whenever student data loads or changes
   useEffect(() => {
     if (!student) return;
     const isNonRes = student.seat_type === 'non_reserved';
@@ -247,7 +252,6 @@ export default function StudentDetailModal({
     library?.late_fee_amount,
   ]);
 
-  // Reset tab cleanly when opening a different student
   useEffect(() => {
     setTab('history');
   }, [studentId]);
@@ -545,7 +549,7 @@ export default function StudentDetailModal({
   const labelCls = 'mb-1 block text-[11px] font-medium text-slate-500';
 
   const tabs = [
-    { key: 'history', label: `History`, icon: IndianRupee, show: true },
+    { key: 'history', label: 'History', icon: IndianRupee, show: true },
     { key: 'renew', label: 'Renew', icon: RefreshCw, show: canRenew },
     { key: 'shift', label: 'Shift', icon: ArrowLeftRight, show: canShift },
     { key: 'edit', label: 'Edit', icon: Pencil, show: canEdit },
@@ -555,7 +559,6 @@ export default function StudentDetailModal({
     ? waStatusLink(student || fallbackPayment, library, null)
     : '';
 
-  // Shared Seat/Shift picker JSX
   const renderShiftPicker = () => (
     <div className="space-y-3">
       {hasReserveNonReserve && (
@@ -758,8 +761,8 @@ export default function StudentDetailModal({
                       Shift
                     </p>
                     <p className="mt-0.5 font-medium text-slate-800">
-  {student ? `${getShiftTimingText(student)} (${getShiftHoursText(student)})` : '—'}
-</p>
+                      {formatStudentShift(student)}
+                    </p>
                   </div>
                   <div>
                     <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
@@ -1128,7 +1131,7 @@ export default function StudentDetailModal({
                 </form>
               )}
 
-              {/* Tab 3: Standalone Shift Badlo (Time slot, Seat transfer, Reserved ↔ Non-Reserved) */}
+              {/* Tab 3: Standalone Shift Badlo */}
               {tab === 'shift' && canShift && (
                 <form onSubmit={handleShiftSubmit} className="space-y-4">
                   <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600">
@@ -1138,7 +1141,7 @@ export default function StudentDetailModal({
                         ? 'Non-Reserved'
                         : `${labels.unit} #${student.seat_number}`}
                     </b>{' '}
-                    · {slotLabel(student)}
+                    · {formatStudentShift(student)}
                   </div>
 
                   {renderShiftPicker()}
@@ -1199,7 +1202,7 @@ export default function StudentDetailModal({
                 </form>
               )}
 
-              {/* Tab 4: Edit Student Details (Name, Phone, Email, Notes) */}
+              {/* Tab 4: Edit Student Details */}
               {tab === 'edit' && canEdit && (
                 <form onSubmit={handleEditSubmit} className="space-y-3.5">
                   <div>
