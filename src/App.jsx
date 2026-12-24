@@ -52,7 +52,6 @@ export default function App() {
                   </TenantGuard>
                 }
               />
-              <Route path="/enquiries" element={<TenantGuard><Enquiries/></TenantGuard>} />
               <Route
                 path="/vacated"
                 element={
