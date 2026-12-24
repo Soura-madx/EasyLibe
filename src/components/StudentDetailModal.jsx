@@ -31,6 +31,7 @@ import {
   spaceLabels,
   waStatusLink,
 } from '../utils.js';
+import { getShiftTimingText, getShiftHoursText } from '../utils/studentFormat.js';
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
 
@@ -757,8 +758,8 @@ export default function StudentDetailModal({
                       Shift
                     </p>
                     <p className="mt-0.5 font-medium text-slate-800">
-                      {student ? slotLabel(student) : '—'}
-                    </p>
+  {student ? `${getShiftTimingText(student)} (${getShiftHoursText(student)})` : '—'}
+</p>
                   </div>
                   <div>
                     <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
