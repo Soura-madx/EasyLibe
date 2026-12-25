@@ -239,16 +239,16 @@ export default function Students() {
         />
       )}
 
-      {reopenDetail && (
-        <ReopenStudentModal
-          detail={reopenDetail}
-          onClose={() => setReopenDetail(null)}
-          onReopened={() => {
-            setReopenDetail(null);
-            load(true);
-          }}
-        />
-      )}
+      {reopenTarget && (
+  <ReopenStudentModal
+    student={reopenTarget?.student || reopenTarget}
+    onClose={() => setReopenTarget(null)}
+    onReopened={() => {
+      setReopenTarget(null);
+      loadStudents(); // apne list refresh function ka naam rakho
+    }}
+  />
+)}
     </div>
   );
 }

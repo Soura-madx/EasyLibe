@@ -17,7 +17,11 @@ import {
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
 
-export default function ReopenStudentModal({ student, onClose, onReopened }) {
+export default function ReopenStudentModal({ student: rawStudent, onClose, onReopened }) {
+  // Normalize shape in case parent passes { student: {...}, payments: [...] }
+  const student = rawStudent?.student || rawStudent || null;
+  const studentId = student?._id || student?.id || null;
+
   const { library, activeBranchId } = useAuth();
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
@@ -65,7 +69,12 @@ export default function ReopenStudentModal({ student, onClose, onReopened }) {
             start_hour: Number(b.start_hour ?? 6),
             duration_hours: Number(b.duration_hours ?? 3),
           }))
-        : [{ start_hour: Number(student?.start_hour ?? 6), duration_hours: Math.min(6, initialDur) }],
+        : [
+            {
+              start_hour: Number(student?.start_hour ?? 6),
+              duration_hours: Math.min(6, initialDur),
+            },
+          ],
     duration_hours: initialDur,
     start_hour: Number(student?.start_hour ?? 0),
     plan_months: 1,
@@ -130,7 +139,12 @@ export default function ReopenStudentModal({ student, onClose, onReopened }) {
   }, [nonReservedMode, selectedSeatObj, form.duration_hours]);
 
   useEffect(() => {
-    if (!nonReservedMode && !isSplitActive && starts.length > 0 && !starts.includes(Number(form.start_hour))) {
+    if (
+      !nonReservedMode &&
+      !isSplitActive &&
+      starts.length > 0 &&
+      !starts.includes(Number(form.start_hour))
+    ) {
       setForm((p) => ({ ...p, start_hour: starts[0] }));
     }
   }, [starts, nonReservedMode, isSplitActive, form.start_hour]);
@@ -204,6 +218,12 @@ export default function ReopenStudentModal({ student, onClose, onReopened }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (!studentId) {
+      toast.err('Student ID missing. Please close and reopen this modal.');
+      return;
+    }
+
     if (!nonReservedMode) {
       if (!form.seat_id) {
         toast.err(`Select a ${labels.unit.toLowerCase()}.`);
@@ -220,7 +240,11 @@ export default function ReopenStudentModal({ student, onClose, onReopened }) {
     }
 
     const physicalNum = form.physical_seat_number.trim();
-    if (!nonReservedMode && physicalNum !== '' && (!/^\d+$/.test(physicalNum) || Number(physicalNum) <= 0)) {
+    if (
+      !nonReservedMode &&
+      physicalNum !== '' &&
+      (!/^\d+$/.test(physicalNum) || Number(physicalNum) <= 0)
+    ) {
       toast.err('Enter a valid positive physical seat number.');
       return;
     }
@@ -258,15 +282,15 @@ export default function ReopenStudentModal({ student, onClose, onReopened }) {
         expiry_date: form.expiry_date,
       };
 
-      const res = await api(`/students/${student._id}/reopen`, {
+      const res = await api(`/students/${studentId}/reopen`, {
         method: 'POST',
         body: payload,
       });
 
       toast.ok(
         isPendingMode
-          ? `${student.name} reopened as Pending approval.`
-          : `${student.name} reopened successfully.`
+          ? `${student?.name || 'Student'} reopened as Pending approval.`
+          : `${student?.name || 'Student'} reopened successfully.`
       );
       if (onReopened) onReopened(res);
       onClose();
@@ -294,9 +318,11 @@ export default function ReopenStudentModal({ student, onClose, onReopened }) {
         <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight text-slate-900">
-              <RotateCcw size={16} /> Reopen {student?.name}
+              <RotateCcw size={16} /> Reopen {student?.name || 'Student'}
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">{student?.phone}</p>
+            {student?.phone && (
+              <p className="mt-0.5 text-xs text-slate-500">{student.phone}</p>
+            )}
           </div>
           <button
             type="button"
