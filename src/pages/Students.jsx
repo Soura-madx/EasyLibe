@@ -40,7 +40,7 @@ export default function Students() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [detailId, setDetailId] = useState(null);
-  const [reopenTarget, setReopenTarget] = useState(null); // ya koi aur naam
+  const [reopenTarget, setReopenTarget] = useState(null);
 
   const load = useCallback(
     async (silent = false) => {
@@ -232,7 +232,7 @@ export default function Students() {
             can('can_reopen_student')
               ? (detail) => {
                   setDetailId(null);
-                  setReopenDetail(detail);
+                  setReopenTarget(detail);
                 }
               : null
           }
@@ -240,15 +240,15 @@ export default function Students() {
       )}
 
       {reopenTarget && (
-  <ReopenStudentModal
-    student={reopenTarget?.student || reopenTarget}
-    onClose={() => setReopenTarget(null)}
-    onReopened={() => {
-      setReopenTarget(null);
-      loadStudents(); // apne list refresh function ka naam rakho
-    }}
-  />
-)}
+        <ReopenStudentModal
+          student={reopenTarget?.student || reopenTarget}
+          onClose={() => setReopenTarget(null)}
+          onReopened={() => {
+            setReopenTarget(null);
+            load(true);
+          }}
+        />
+      )}
     </div>
   );
 }
