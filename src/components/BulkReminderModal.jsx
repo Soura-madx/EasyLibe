@@ -1,15 +1,7 @@
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, MessageCircle, Check, Users } from 'lucide-react';
+import { X, MessageCircle, Check, Send, Loader2, Users } from 'lucide-react';
 import { fmtDate, fmtINR, waStatusLink } from '../utils.js';
-
-const STAGE_OPTIONS = [
-  { key: 'all', label: 'All Due', color: 'bg-slate-900 text-white border-slate-900' },
-  { key: 'pending', label: 'Pending', color: 'bg-amber-500 text-white border-amber-500' },
-  { key: 'expired', label: 'Expired', color: 'bg-rose-600 text-white border-rose-600' },
-  { key: 'expiring', label: 'Expiring', color: 'bg-orange-500 text-white border-orange-500' },
-  { key: 'demo', label: 'Demo', color: 'bg-sky-600 text-white border-sky-600' },
-];
 
 function getStudentStage(st) {
   if (st?.payment_status === 'pending' || st?.status === 'pending') return 'pending';
@@ -20,44 +12,28 @@ function getStudentStage(st) {
 }
 
 export default function BulkReminderModal({ students = [], library, onClose }) {
-  const [selectedStages, setSelectedStages] = useState([
-    'pending',
-    'expired',
-    'expiring',
-    'demo',
-  ]);
   const [sentIds, setSentIds] = useState(() => new Set());
+  const [sendingAll, setSendingAll] = useState(false);
 
-  const counts = useMemo(() => {
-    const c = { all: 0, pending: 0, expired: 0, expiring: 0, demo: 0 };
-    students.forEach((st) => {
-      const stage = getStudentStage(st);
-      if (stage === 'pending' || stage === 'expired' || stage === 'expiring' || stage === 'demo') {
-        c[stage] += 1;
-        c.all += 1;
-      }
-    });
-    return c;
-  }, [students]);
-
-  const toggleStage = (key) => {
-    if (key === 'all') {
-      setSelectedStages((prev) =>
-        prev.length === 4 ? [] : ['pending', 'expired', 'expiring', 'demo']
-      );
-      return;
-    }
-    setSelectedStages((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]
-    );
-  };
-
-  const filteredList = useMemo(() => {
+  // Automatically include all due stages: Pending, Expired, Expiring, Demo
+  const dueList = useMemo(() => {
     return students.filter((st) => {
       const stage = getStudentStage(st);
-      return selectedStages.includes(stage);
+      return (
+        stage === 'pending' ||
+        stage === 'expired' ||
+        stage === 'expiring' ||
+        stage === 'demo'
+      );
     });
-  }, [students, selectedStages]);
+  }, [students]);
+
+  const unsentList = useMemo(() => {
+    return dueList.filter((st) => {
+      const id = st._id || st.id;
+      return !sentIds.has(id) && Boolean(waStatusLink(st, library, null));
+    });
+  }, [dueList, sentIds, library]);
 
   const markSent = (id) => {
     setSentIds((prev) => {
@@ -65,6 +41,28 @@ export default function BulkReminderModal({ students = [], library, onClose }) {
       next.add(id);
       return next;
     });
+  };
+
+  // One-click send all (opens WhatsApp links sequentially)
+  const handleSendAll = async () => {
+    if (unsentList.length === 0 || sendingAll) return;
+    setSendingAll(true);
+
+    for (let i = 0; i < unsentList.length; i += 1) {
+      const st = unsentList[i];
+      const id = st._id || st.id;
+      const url = waStatusLink(st, library, null);
+      if (url) {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        markSent(id);
+      }
+      // Slight delay so browser doesn't block or drop tabs
+      if (i < unsentList.length - 1) {
+        await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+
+    setSendingAll(false);
   };
 
   const stageBadge = (stage) => {
@@ -100,7 +98,7 @@ export default function BulkReminderModal({ students = [], library, onClose }) {
               Bulk WhatsApp Reminders
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Select stages to filter recipients ({filteredList.length} selected)
+              Includes Pending, Expired, Expiring &amp; Demo ({dueList.length} total)
             </p>
           </div>
           <button
@@ -113,51 +111,50 @@ export default function BulkReminderModal({ students = [], library, onClose }) {
           </button>
         </div>
 
-        {/* Stage Selector Chips */}
+        {/* One-Click Send All Action */}
         <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-3">
-          <div className="flex flex-wrap gap-1.5">
-            {STAGE_OPTIONS.map((opt) => {
-              const isAll = opt.key === 'all';
-              const active = isAll
-                ? selectedStages.length === 4
-                : selectedStages.includes(opt.key);
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => toggleStage(opt.key)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                    active
-                      ? opt.color
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <span>{opt.label}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
-                      active ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {counts[opt.key]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            disabled={sendingAll || unsentList.length === 0}
+            onClick={handleSendAll}
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 text-sm font-medium text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {sendingAll ? (
+              <>
+                <Loader2 size={15} className="animate-spin" />
+                Sending Reminders...
+              </>
+            ) : unsentList.length === 0 ? (
+              <>
+                <Check size={15} />
+                All Reminders Sent
+              </>
+            ) : (
+              <>
+                <Send size={14} />
+                Send All Reminders ({unsentList.length})
+              </>
+            )}
+          </button>
+          {unsentList.length > 1 && (
+            <p className="mt-1.5 text-center text-[11px] text-slate-400">
+              Allow pop-ups in your browser if multiple WhatsApp tabs are blocked.
+            </p>
+          )}
         </div>
 
         {/* Recipient List */}
         <div className="flex-1 overflow-y-auto p-4">
-          {filteredList.length === 0 ? (
+          {dueList.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-12 text-center">
               <Users size={24} className="mb-2 text-slate-300" />
               <p className="text-xs font-medium text-slate-500">
-                No students in the selected stages.
+                No due reminders right now.
               </p>
             </div>
           ) : (
             <div className="space-y-2">
-              {filteredList.map((st) => {
+              {dueList.map((st) => {
                 const stage = getStudentStage(st);
                 const id = st._id || st.id;
                 const url = waStatusLink(st, library, null);
