@@ -371,9 +371,7 @@ export default function Dashboard() {
                                 </span>
                               )}
                             </div>
-                            <p className="truncate pl-3 text-[10px] text-slate-500">
-                              {getShiftTimingText(st)}
-                            </p>
+                        
                           </div>
                         );
                       })
@@ -426,9 +424,7 @@ export default function Dashboard() {
                             </span>
                           )}
                         </div>
-                        <span className="block truncate text-[11px] text-slate-500">
-                          {getShiftTimingText(st)}
-                        </span>
+                        
                         <span className="block text-[10px] text-slate-400 tabular-nums">
                           {fmtINR(st.fee_amount)} · Exp {fmtDate(st.expiry_date)}
                         </span>
