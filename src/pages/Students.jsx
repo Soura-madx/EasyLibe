@@ -40,7 +40,7 @@ export default function Students() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [detailId, setDetailId] = useState(null);
-  const [reopenDetail, setReopenDetail] = useState(null);
+  const [reopenTarget, setReopenTarget] = useState(null); // ya koi aur naam
 
   const load = useCallback(
     async (silent = false) => {
