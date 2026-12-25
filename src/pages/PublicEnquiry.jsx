@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-const WHATSAPP_NUMBER = '919893971927'; // <-- apna 10-digit number '91' ke saath check kar lena
+const WHATSAPP_NUMBER = '919981436647'; // <-- apna 10-digit number '91' ke saath check kar lena
 
 export default function PublicEnquiry() {
   const [formData, setFormData] = useState({
@@ -48,7 +48,7 @@ export default function PublicEnquiry() {
         <div className="mb-6 text-center">
           <h1 className="text-2xl font-bold text-slate-900">ReadFlix Pro</h1>
           <p className="text-sm text-slate-500 mt-1">
-            Library, Hostel &amp; Coaching Management — Book a Free Demo
+            Library Management — Book a Free Demo
           </p>
         </div>
 
