@@ -17,6 +17,7 @@ import {
   LogOut,
   Save,
   ArrowLeftRight,
+  CheckCircle2,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -124,6 +125,7 @@ export default function StudentDetailModal({
   const [tab, setTab] = useState('history'); // 'history' | 'renew' | 'shift' | 'edit'
   const [confirmVacate, setConfirmVacate] = useState(false);
   const [vacateBusy, setVacateBusy] = useState(false);
+  const [approveBusy, setApproveBusy] = useState(false);
 
   const plans = useMemo(
     () =>
@@ -168,7 +170,7 @@ export default function StudentDetailModal({
   const [seatsLoading, setSeatsLoading] = useState(false);
   const [seatsErr, setSeatsErr] = useState('');
 
-  // Standalone Shift Badlo state
+  // Standalone Shift state
   const [shiftExtraFee, setShiftExtraFee] = useState('0');
   const [shiftPayMode, setShiftPayMode] = useState('Cash');
   const [shiftBusy, setShiftBusy] = useState(false);
@@ -204,7 +206,10 @@ export default function StudentDetailModal({
   }, [loadDetails]);
 
   const student = data?.student || null;
-  const canRenew = Boolean(student && student.status === 'active' && can('can_renew_fee'));
+  const isPending = Boolean(
+    student && (student.payment_status === 'pending' || student.status === 'pending')
+  );
+  const canRenew = Boolean(student && student.status === 'active' && !isPending && can('can_renew_fee'));
   const canShift = Boolean(student && student.status === 'active' && can('can_assign_student'));
   const canEdit = Boolean(student && can('can_assign_student'));
   const canVacate = Boolean(student && student.status === 'active' && can('can_vacate_student'));
@@ -257,7 +262,9 @@ export default function StudentDetailModal({
   }, [studentId]);
 
   const needSeats = Boolean(
-    student && nextSeatType === 'reserved' && (tab === 'shift' || (tab === 'renew' && changeShiftInRenew))
+    student &&
+      nextSeatType === 'reserved' &&
+      (tab === 'shift' || (tab === 'renew' && changeShiftInRenew))
   );
 
   useEffect(() => {
@@ -317,7 +324,11 @@ export default function StudentDetailModal({
   }, [needSeats, selectedSeatObj, effectiveDuration, student]);
 
   useEffect(() => {
-    if (needSeats && availableStarts.length > 0 && !availableStarts.includes(Number(nextStartHour))) {
+    if (
+      needSeats &&
+      availableStarts.length > 0 &&
+      !availableStarts.includes(Number(nextStartHour))
+    ) {
       setNextStartHour(availableStarts[0]);
     }
   }, [availableStarts, needSeats, nextStartHour]);
@@ -373,6 +384,27 @@ export default function StudentDetailModal({
   const discountAmount = Math.max(0, baseTotal - (Number(feeAmount) || 0));
   const lateFeeNum = Math.max(0, Number(lateFee) || 0);
   const totalPayable = Math.max(0, Number(feeAmount) || 0) + lateFeeNum;
+
+  const handleApprovePayment = async () => {
+    if (!student) return;
+    setApproveBusy(true);
+    try {
+      const res = await api(`/students/${student._id}/approve`, {
+        method: 'POST',
+        body: {
+          amount: Number(student.fee_amount || 0),
+          payment_mode: student.payment_mode || 'Cash',
+        },
+      });
+      toast.ok(`${student.name} payment approved & marked Active.`);
+      await loadDetails();
+      notifyChanged(res);
+    } catch (err) {
+      toast.err(err.message || 'Could not approve payment.');
+    } finally {
+      setApproveBusy(false);
+    }
+  };
 
   const handleRenewSubmit = async (e) => {
     e.preventDefault();
@@ -534,6 +566,8 @@ export default function StudentDetailModal({
 
   const badgeCls = !student
     ? 'border-slate-200 bg-slate-100 text-slate-600'
+    : isPending
+    ? 'border-amber-200 bg-amber-50 text-amber-800'
     : student.status === 'vacated'
     ? 'border-slate-200 bg-slate-100 text-slate-600'
     : student.color_status === 'expired'
@@ -588,7 +622,9 @@ export default function StudentDetailModal({
         </div>
       )}
 
-      <div className={`grid grid-cols-1 gap-2.5 ${nextSeatType === 'reserved' ? 'sm:grid-cols-2' : ''}`}>
+      <div
+        className={`grid grid-cols-1 gap-2.5 ${nextSeatType === 'reserved' ? 'sm:grid-cols-2' : ''}`}
+      >
         <div>
           <label className={labelCls}>New Shift Plan</label>
           <select
@@ -745,7 +781,9 @@ export default function StudentDetailModal({
                     <span
                       className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold uppercase ${badgeCls}`}
                     >
-                      {student.status === 'vacated'
+                      {isPending
+                        ? 'Pending'
+                        : student.status === 'vacated'
                         ? 'Vacated'
                         : student.is_demo && student.color_status !== 'expired'
                         ? 'Demo'
@@ -782,9 +820,26 @@ export default function StudentDetailModal({
                   </div>
                 </div>
 
+                {/* Approve Payment Button (Pending stage) */}
+                {student && isPending && can('can_renew_fee') && (
+                  <button
+                    type="button"
+                    disabled={approveBusy}
+                    onClick={handleApprovePayment}
+                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-60"
+                  >
+                    {approveBusy ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <CheckCircle2 size={14} />
+                    )}
+                    Approve Payment · {fmtINR(student.fee_amount)}
+                  </button>
+                )}
+
                 {/* Quick Actions Row */}
                 {student && student.status === 'active' && (
-                  <div className="mt-3">
+                  <div className="mt-2.5">
                     {confirmVacate ? (
                       <div className="rounded-lg border border-rose-200 bg-rose-50/80 p-2.5">
                         <p className="text-xs font-medium text-rose-800">
@@ -847,7 +902,7 @@ export default function StudentDetailModal({
                 )}
               </div>
 
-              {/* Segmented Tabs: History | Renew | Shift | Edit */}
+              {/* Segmented Tabs */}
               {tabs.length > 1 && (
                 <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100/80 p-1">
                   {tabs.map(({ key, label, icon: Icon }) => {
@@ -873,7 +928,7 @@ export default function StudentDetailModal({
                 </div>
               )}
 
-              {/* Tab 1: Complete Payment History */}
+              {/* Tab 1: Payment History */}
               {tab === 'history' && (
                 <div>
                   <h3 className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
@@ -962,7 +1017,7 @@ export default function StudentDetailModal({
                 </div>
               )}
 
-              {/* Tab 2: Renew Membership Form */}
+              {/* Tab 2: Renew Membership */}
               {tab === 'renew' && canRenew && (
                 <form onSubmit={handleRenewSubmit} className="space-y-4">
                   <div>
@@ -1004,7 +1059,6 @@ export default function StudentDetailModal({
                     </div>
                   </div>
 
-                  {/* Optional shift change during renewal */}
                   <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
                     <label className="flex cursor-pointer items-center justify-between gap-2">
                       <span className="flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -1131,7 +1185,7 @@ export default function StudentDetailModal({
                 </form>
               )}
 
-              {/* Tab 3: Standalone Shift Badlo */}
+              {/* Tab 3: Standalone Shift Change */}
               {tab === 'shift' && canShift && (
                 <form onSubmit={handleShiftSubmit} className="space-y-4">
                   <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-600">
