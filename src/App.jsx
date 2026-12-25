@@ -3,7 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { ToastProvider } from './components/Toast.jsx';
-
+import PublicEnquiry from './pages/PublicEnquiry';
 const Login = lazy(() => import('./pages/Login.jsx'));
 const SuperAdminDashboard = lazy(() => import('./pages/SuperAdminDashboard.jsx'));
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
@@ -36,6 +36,7 @@ export default function App() {
         <BrowserRouter>
           <Suspense fallback={<Loader />}>
             <Routes>
+              <Route path="/enquiry" element={<PublicEnquiry />} />
               <Route path="/login" element={<Login />} />
               <Route
                 path="/super-admin"
