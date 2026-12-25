@@ -1,9 +1,433 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Plus, RefreshCw, Search, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Loader2, Plus, RefreshCw, Search, X, UserCheck } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../components/Toast.jsx';
 import Navbar from '../components/Navbar.jsx';
+import {
+  addMonthsInput,
+  fmtHour,
+  fmtINR,
+  freeStarts,
+  spaceLabels,
+  todayInput,
+} from '../utils.js';
+
+function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
+  const { library, activeBranchId } = useAuth();
+  const toast = useToast();
+  const labels = spaceLabels(library?.business_type);
+  const hasReserveNonReserve = Boolean(library?.features?.reserve_non_reserve);
+
+  const plans = useMemo(
+    () =>
+      library?.slot_plans?.length
+        ? library.slot_plans
+        : [
+            { hours: 6, monthly_fee: 600, non_reserved_fee: 450 },
+            { hours: 12, monthly_fee: 900, non_reserved_fee: 700 },
+            { hours: 24, monthly_fee: 1400, non_reserved_fee: 1000 },
+          ],
+    [library?.slot_plans]
+  );
+
+  const getPlanFee = (hrs, isNonRes) => {
+    const p = plans.find((x) => Number(x.hours) === Number(hrs));
+    if (!p) return 0;
+    return isNonRes && Number(p.non_reserved_fee) > 0
+      ? Number(p.non_reserved_fee)
+      : Number(p.monthly_fee);
+  };
+
+  const joinToday = todayInput();
+  const defaultDur = Number(plans[0]?.hours || 12);
+
+  const [form, setForm] = useState({
+    admission_mode: 'paid', // 'paid' | 'pending'
+    seat_type: 'reserved',
+    seat_id: '',
+    physical_seat_number: '',
+    duration_hours: defaultDur,
+    start_hour: 6,
+    plan_months: 1,
+    fee_amount: String(getPlanFee(defaultDur, false)),
+    payment_mode: 'Cash',
+    join_date: joinToday,
+    expiry_date: addMonthsInput(joinToday, 1),
+    notes: enquiry?.notes || '',
+  });
+
+  const [seats, setSeats] = useState([]);
+  const [seatsLoading, setSeatsLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const nonReservedMode = form.seat_type === 'non_reserved';
+  const isPendingMode = form.admission_mode === 'pending';
+
+  useEffect(() => {
+    if (nonReservedMode || !activeBranchId) return undefined;
+    let active = true;
+    setSeatsLoading(true);
+    api(`/seats?branch_id=${activeBranchId}&filter=all`)
+      .then((res) => {
+        if (!active) return;
+        const list = res.seats || [];
+        setSeats(list);
+        const preferred =
+          list.find((s) => freeStarts(s.hours || Array(24).fill(null), form.duration_hours).length > 0) ||
+          list[0];
+        if (preferred) {
+          const starts = freeStarts(preferred.hours || Array(24).fill(null), form.duration_hours);
+          setForm((p) => ({
+            ...p,
+            seat_id: String(preferred._id || preferred.id),
+            physical_seat_number: p.physical_seat_number || String(preferred.seat_number),
+            start_hour: starts.includes(Number(p.start_hour)) ? p.start_hour : starts[0] ?? 0,
+          }));
+        }
+      })
+      .catch((err) => toast.err(err.message || 'Could not load seats.'))
+      .finally(() => {
+        if (active) setSeatsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [nonReservedMode, activeBranchId]);
+
+  const selectedSeatObj = useMemo(
+    () => seats.find((s) => String(s._id || s.id) === String(form.seat_id)) || null,
+    [seats, form.seat_id]
+  );
+
+  const starts = useMemo(() => {
+    if (nonReservedMode || !selectedSeatObj) return [];
+    return freeStarts(selectedSeatObj.hours || Array(24).fill(null), Number(form.duration_hours));
+  }, [nonReservedMode, selectedSeatObj, form.duration_hours]);
+
+  useEffect(() => {
+    if (!nonReservedMode && starts.length > 0 && !starts.includes(Number(form.start_hour))) {
+      setForm((p) => ({ ...p, start_hour: starts[0] }));
+    }
+  }, [starts, nonReservedMode, form.start_hour]);
+
+  const updatePlanOrType = (nextDur, nextType) => {
+    const isNonRes = nextType === 'non_reserved';
+    const months = Math.max(1, Number(form.plan_months) || 1);
+    setForm((p) => ({
+      ...p,
+      seat_type: nextType,
+      duration_hours: Number(nextDur),
+      fee_amount: String(getPlanFee(nextDur, isNonRes) * months),
+    }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!nonReservedMode) {
+      if (!form.seat_id) {
+        toast.err(`Select a ${labels.unit.toLowerCase()}.`);
+        return;
+      }
+      if (starts.length === 0) {
+        toast.err(`No free ${form.duration_hours}h slot on this ${labels.unit.toLowerCase()}.`);
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      const payload = {
+        branch_id: activeBranchId,
+        seat_type: form.seat_type,
+        seat_id: nonReservedMode ? null : form.seat_id,
+        ...(nonReservedMode
+          ? {}
+          : {
+              seat_number: Number(
+                form.physical_seat_number || selectedSeatObj?.seat_number || 1
+              ),
+              physical_seat_number: Number(
+                form.physical_seat_number || selectedSeatObj?.seat_number || 1
+              ),
+            }),
+        name: enquiry.name,
+        phone: enquiry.phone,
+        notes: form.notes,
+        start_hour: nonReservedMode ? 0 : Number(form.start_hour),
+        duration_hours: Number(form.duration_hours),
+        plan_months: Math.max(1, Number(form.plan_months) || 1),
+        fee_amount: Math.max(0, Number(form.fee_amount) || 0),
+        payment_mode: form.payment_mode,
+        admission_mode: isPendingMode ? 'pending' : 'paid',
+        join_date: form.join_date,
+        expiry_date: form.expiry_date,
+      };
+
+      await api('/students', {
+        method: 'POST',
+        body: payload,
+      });
+
+      await api(`/enquiries/${enquiry.id || enquiry._id}`, {
+        method: 'PUT',
+        body: { status: 'converted' },
+      });
+
+      toast.ok(
+        `${enquiry.name} added to Seat Map (${isPendingMode ? 'Pending' : 'Active'})!`
+      );
+      onConverted();
+    } catch (err) {
+      toast.err(err.message || 'Could not convert enquiry.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputCls =
+    'h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none focus:border-slate-900';
+  const labelCls = 'mb-1 block text-[11px] font-medium text-slate-500';
+
+  return createPortal(
+    <div
+      data-modal-open="true"
+      className="fixed inset-0 z-[10001] flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-w-md sm:rounded-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <UserCheck size={16} className="text-emerald-600" />
+              Convert {enquiry?.name} to Seat
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">{enquiry?.phone}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 space-y-3.5 overflow-y-auto p-5 pb-8">
+          <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <button
+              type="button"
+              onClick={() => setForm((p) => ({ ...p, admission_mode: 'paid' }))}
+              className={`rounded-md py-1.5 text-xs font-medium transition ${
+                !isPendingMode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Paid Admission
+            </button>
+            <button
+              type="button"
+              onClick={() => setForm((p) => ({ ...p, admission_mode: 'pending' }))}
+              className={`rounded-md py-1.5 text-xs font-medium transition ${
+                isPendingMode ? 'bg-amber-100 text-amber-900 shadow-xs' : 'text-slate-600'
+              }`}
+            >
+              Pending / Trial
+            </button>
+          </div>
+
+          {hasReserveNonReserve && (
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => updatePlanOrType(form.duration_hours, 'reserved')}
+                className={`rounded-md py-1.5 text-xs font-medium transition ${
+                  !nonReservedMode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Reserved {labels.unit}
+              </button>
+              <button
+                type="button"
+                onClick={() => updatePlanOrType(form.duration_hours, 'non_reserved')}
+                className={`rounded-md py-1.5 text-xs font-medium transition ${
+                  nonReservedMode ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                Non-Reserved
+              </button>
+            </div>
+          )}
+
+          {!nonReservedMode && (
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className={labelCls}>Quota {labels.unit}</label>
+                {seatsLoading ? (
+                  <div className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs text-slate-400">
+                    <Loader2 size={13} className="animate-spin" /> Loading...
+                  </div>
+                ) : (
+                  <select
+                    className={inputCls}
+                    value={form.seat_id}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const obj = seats.find((s) => String(s._id || s.id) === String(nextId));
+                      setForm((p) => ({
+                        ...p,
+                        seat_id: nextId,
+                        physical_seat_number: obj ? String(obj.seat_number) : p.physical_seat_number,
+                      }));
+                    }}
+                    required
+                  >
+                    {seats.map((s) => (
+                      <option key={s._id || s.id} value={s._id || s.id}>
+                        {labels.unit} #{s.seat_number}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div>
+                <label className={labelCls}>Physical Seat #</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={9999}
+                  className={`${inputCls} tabular-nums`}
+                  value={form.physical_seat_number}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, physical_seat_number: e.target.value }))
+                  }
+                />
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className={labelCls}>Shift Plan</label>
+              <select
+                className={inputCls}
+                value={form.duration_hours}
+                onChange={(e) => updatePlanOrType(e.target.value, form.seat_type)}
+              >
+                {plans.map((p) => (
+                  <option key={p.hours} value={p.hours}>
+                    {p.hours} hrs — {fmtINR(getPlanFee(p.hours, nonReservedMode))}/mo
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!nonReservedMode && Number(form.duration_hours) < 24 && (
+              <div>
+                <label className={labelCls}>Time Slot</label>
+                {starts.length === 0 ? (
+                  <div className="flex h-10 items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-800">
+                    No free slot
+                  </div>
+                ) : (
+                  <select
+                    className={inputCls}
+                    value={form.start_hour}
+                    onChange={(e) =>
+                      setForm((p) => ({ ...p, start_hour: Number(e.target.value) }))
+                    }
+                  >
+                    {starts.map((h) => (
+                      <option key={h} value={h}>
+                        {fmtHour(h)} – {fmtHour(h + Number(form.duration_hours))}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className={labelCls}>Fee (₹)</label>
+              <input
+                type="number"
+                min={0}
+                className={`${inputCls} font-semibold tabular-nums`}
+                value={form.fee_amount}
+                onChange={(e) => setForm((p) => ({ ...p, fee_amount: e.target.value }))}
+                required
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Payment Mode</label>
+              <select
+                className={inputCls}
+                value={form.payment_mode}
+                onChange={(e) => setForm((p) => ({ ...p, payment_mode: e.target.value }))}
+              >
+                {['Cash', 'UPI', 'Bank'].map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className={labelCls}>Join Date</label>
+              <input
+                type="date"
+                className={inputCls}
+                value={form.join_date}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm((p) => ({
+                    ...p,
+                    join_date: val,
+                    expiry_date: val ? addMonthsInput(val, Number(p.plan_months) || 1) : p.expiry_date,
+                  }));
+                }}
+                required
+              />
+            </div>
+            <div>
+              <label className={labelCls}>Expiry Date</label>
+              <input
+                type="date"
+                className={inputCls}
+                value={form.expiry_date}
+                onChange={(e) => setForm((p) => ({ ...p, expiry_date: e.target.value }))}
+                required
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={busy || (!nonReservedMode && starts.length === 0)}
+            className={`flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-medium text-white transition disabled:opacity-50 ${
+              isPendingMode ? 'bg-amber-600 hover:bg-amber-700' : 'bg-slate-900 hover:bg-slate-800'
+            }`}
+          >
+            {busy && <Loader2 size={15} className="animate-spin" />}
+            {isPendingMode
+              ? `Save Pending Admission · ${fmtINR(form.fee_amount)}`
+              : `Confirm & Add to Seat Map · ${fmtINR(form.fee_amount)}`}
+          </button>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}
 
 export default function Enquiries() {
   const { activeBranchId } = useAuth();
@@ -14,6 +438,7 @@ export default function Enquiries() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [convertTarget, setConvertTarget] = useState(null);
 
   const [form, setForm] = useState({
     name: '',
@@ -96,7 +521,7 @@ export default function Enquiries() {
           <div>
             <h2 className="text-xl font-semibold tracking-tight text-slate-900">Enquiries</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Track walk-in leads, preferred slots, and follow-up status
+              Track walk-in leads, preferred slots, and convert directly to Seat Map
             </p>
           </div>
           <button
@@ -256,10 +681,10 @@ export default function Enquiries() {
                           {e.status !== 'converted' && (
                             <button
                               type="button"
-                              onClick={() => updateStatus(e.id, 'converted')}
+                              onClick={() => setConvertTarget(e)}
                               className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-100"
                             >
-                              Converted
+                              Convert to Seat
                             </button>
                           )}
                           {e.status !== 'closed' && (
@@ -281,6 +706,17 @@ export default function Enquiries() {
           </div>
         </section>
       </main>
+
+      {convertTarget && (
+        <ConvertEnquiryModal
+          enquiry={convertTarget}
+          onClose={() => setConvertTarget(null)}
+          onConverted={() => {
+            setConvertTarget(null);
+            load();
+          }}
+        />
+      )}
     </div>
   );
 }
