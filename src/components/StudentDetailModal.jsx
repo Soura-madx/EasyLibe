@@ -389,7 +389,7 @@ export default function StudentDetailModal({
     if (!student) return;
     setApproveBusy(true);
     try {
-      const res = await api(`/students/${student._id}/approve`, {
+      const res = await api(`/students/${student._id}/approve-payment`, {
         method: 'POST',
         body: {
           amount: Number(student.fee_amount || 0),
