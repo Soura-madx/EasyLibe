@@ -426,7 +426,7 @@ export default function Dashboard() {
                         </div>
                         
                         <span className="block text-[10px] text-slate-400 tabular-nums">
-                          {fmtINR(st.fee_amount)} · Exp {fmtDate(st.expiry_date)}
+                          {fmtINR(Number(st.plan_months) > 1 ? Math.round(Number(st.fee_amount || 0) / Number(st.plan_months)) : Number(st.fee_amount || 0))} · Exp {fmtDate(st.expiry_date)}
                         </span>
                       </div>
                       <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${DOT_COLOR[k]}`} />

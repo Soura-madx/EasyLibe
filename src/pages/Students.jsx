@@ -196,7 +196,7 @@ export default function Students() {
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="font-semibold text-slate-700 tabular-nums">
-                          {fmtINR(s.fee_amount)}
+                          {fmtINR(Number(s.plan_months) > 1 ? Math.round(Number(s.fee_amount || 0) / Number(s.plan_months)) : Number(s.fee_amount || 0))}
                         </span>
                         {can('can_reopen_student') ? (
                           <span className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">

@@ -47,7 +47,8 @@ function getInitials(name) {
 }
 
 export default function SeatModal({ seat: initialSeat, nonReservedMode = false, onClose, onChanged }) {
-  const { library, activeBranchId, can } = useAuth();
+  const { user, library, activeBranchId, can } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
 
@@ -95,7 +96,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
       name: '',
       phone: '',
       is_demo: false,
-      admission_mode: 'paid', // 'paid' | 'pending'
+      admission_mode: isOwner ? 'paid' : 'pending', // 'paid' | 'pending'
       physical_seat_number: nonReservedMode ? '' : String(seat?.seat_number ?? ''),
       use_split_shift: false,
       shift_blocks: [{ start_hour: freshStarts[0] ?? 6, duration_hours: Math.min(6, defaultDur) }],
@@ -209,7 +210,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const feeNum = Math.max(0, Number(form.fee_amount) || 0);
   const discountAmount = form.is_demo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
-  const isPendingMode = !form.is_demo && form.admission_mode === 'pending';
+  const isPendingMode = !isOwner || (!form.is_demo && form.admission_mode === 'pending');
 
   const toggleDemo = (checked) => {
     if (checked) {
@@ -278,7 +279,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
             }),
         name: form.name.trim(),
         phone: form.phone,
-        is_demo: form.is_demo,
+        is_demo: isOwner && !isPendingMode && form.is_demo,
         admission_mode: isPendingMode ? 'pending' : 'paid',
         payment_status: isPendingMode ? 'pending' : 'paid',
         duration_hours: effectiveDuration,
@@ -470,7 +471,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
                       <UserPlus size={14} className="text-slate-700" /> New {labels.member} Admission
                     </p>
-                    {library?.demo_enabled !== false && (
+                    {isOwner && library?.demo_enabled !== false && (
                       <label className="flex cursor-pointer items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 transition hover:bg-sky-100/70">
                         <input
                           type="checkbox"
@@ -483,8 +484,12 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     )}
                   </div>
 
-                  {/* Admission Mode: Paid vs Pending Approval */}
-                  {!form.is_demo && (
+                  {/* Admission Mode: Paid vs Pending Approval (Owner Only; Staff always Pending) */}
+                  {!isOwner ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                      Staff Entry: Student will be saved as <strong>Pending</strong> until Owner approves.
+                    </div>
+                  ) : !form.is_demo && (
                     <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                       <button
                         type="button"
@@ -712,7 +717,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label className={labelCls}>
-                        Plan Fee (₹)
+                        {form.is_demo ? 'Demo Fee (₹)' : 'Plan Fee (₹)'}
                         {discountAmount > 0 && (
                           <span className="ml-1 text-emerald-700">
                             (-{fmtINR(discountAmount)})

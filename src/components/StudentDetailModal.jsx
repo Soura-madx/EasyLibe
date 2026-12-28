@@ -114,7 +114,8 @@ export default function StudentDetailModal({
   fallbackPayment = null,
   fallbackPayments = null,
 }) {
-  const { library, activeBranchId, can } = useAuth();
+  const { user, library, activeBranchId, can } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
   const hasReserveNonReserve = Boolean(library?.features?.reserve_non_reserve);
@@ -144,7 +145,7 @@ export default function StudentDetailModal({
   const getPlanFee = useCallback(
     (hrs, isNonRes) => {
       const found = plans.find((p) => Number(p.hours) === Number(hrs));
-      if (!found) return Number(data?.student?.fee_amount || 0);
+      if (!found) { const st = data?.student; const f = Number(st?.fee_amount || 0); const m = Math.max(1, Number(st?.plan_months) || 1); return m > 1 ? Math.round(f / m) : f; }
       return isNonRes && Number(found.non_reserved_fee) > 0
         ? Number(found.non_reserved_fee)
         : Number(found.monthly_fee);
@@ -209,7 +210,7 @@ export default function StudentDetailModal({
   const isPending = Boolean(
     student && (student.payment_status === 'pending' || student.status === 'pending')
   );
-  const canRenew = Boolean(student && student.status === 'active' && !isPending && can('can_renew_fee'));
+  const canRenew = Boolean(student && student.status === 'active' && !isPending && isOwner);
   const canShift = Boolean(student && student.status === 'active' && can('can_assign_student'));
   const canEdit = Boolean(student && can('can_assign_student'));
   const canVacate = Boolean(student && student.status === 'active' && can('can_vacate_student'));
@@ -242,7 +243,8 @@ export default function StudentDetailModal({
         : 0;
     setLateFee(String(defaultLate));
 
-    const monthly = getPlanFee(dur, isNonRes) || Number(student.fee_amount || 0);
+    const rawPerMo = Number(student.plan_months) > 1 ? Math.round(Number(student.fee_amount || 0) / Number(student.plan_months)) : Number(student.fee_amount || 0);
+    const monthly = getPlanFee(dur, isNonRes) || rawPerMo;
     setFeeAmount(String(monthly));
   }, [
     student?._id,
@@ -821,7 +823,7 @@ export default function StudentDetailModal({
                 </div>
 
                 {/* Approve Payment Button (Pending stage) */}
-                {student && isPending && can('can_renew_fee') && (
+                {student && isPending && isOwner && (
                   <button
                     type="button"
                     disabled={approveBusy}

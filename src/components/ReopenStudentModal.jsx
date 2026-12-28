@@ -22,7 +22,8 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
   const student = rawStudent?.student || rawStudent || null;
   const studentId = student?._id || student?.id || null;
 
-  const { library, activeBranchId } = useAuth();
+  const { user, library, activeBranchId } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
   const hasReserveNonReserve = Boolean(library?.features?.reserve_non_reserve);
@@ -55,7 +56,7 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
   const joinToday = todayInput();
 
   const [form, setForm] = useState({
-    admission_mode: 'paid', // 'paid' | 'pending'
+    admission_mode: isOwner ? 'paid' : 'pending', // 'paid' | 'pending'
     seat_type: initialSeatType,
     seat_id: '',
     physical_seat_number:
@@ -91,7 +92,7 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
 
   const nonReservedMode = form.seat_type === 'non_reserved';
   const isSplitActive = !nonReservedMode && form.use_split_shift;
-  const isPendingMode = form.admission_mode === 'pending';
+  const isPendingMode = !isOwner || form.admission_mode === 'pending';
 
   useEffect(() => {
     const branchId = student?.branch_id || activeBranchId;
@@ -335,7 +336,12 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-3.5 overflow-y-auto p-5 pb-8">
-          {/* Reopen Mode: Paid vs Pending Approval */}
+          {/* Reopen Mode: Paid vs Pending Approval (Owner Only; Staff always Pending) */}
+          {!isOwner ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              Staff Reopen: Student will go to <strong>Pending</strong> for Owner approval.
+            </div>
+          ) : (
           <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
             <button
               type="button"
@@ -360,6 +366,7 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
               Pending / Trial
             </button>
           </div>
+          )}
 
           {/* Seat Type Toggle */}
           {hasReserveNonReserve && (
@@ -387,54 +394,30 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
             </div>
           )}
 
-          {/* Quota Seat + Physical Seat Number */}
+          {/* Seat Number (Quota Slot auto-selected in background) */}
           {!nonReservedMode && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className={labelCls}>Quota {labels.unit}</label>
-                {seatsLoading ? (
-                  <div className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs text-slate-400">
-                    <Loader2 size={13} className="animate-spin" /> Loading...
-                  </div>
-                ) : (
-                  <select
-                    className={inputCls}
-                    value={form.seat_id}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      const obj = seats.find((s) => String(s._id) === String(nextId));
-                      setForm((p) => ({
-                        ...p,
-                        seat_id: nextId,
-                        physical_seat_number: obj ? String(obj.seat_number) : p.physical_seat_number,
-                      }));
-                    }}
-                    required
-                  >
-                    {seats.map((s) => (
-                      <option key={s._id} value={s._id}>
-                        {labels.unit} #{s.seat_number}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <div>
-                <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
-                  <Hash size={11} /> Physical Seat #
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={9999}
-                  className={`${inputCls} tabular-nums`}
-                  placeholder="e.g. 39"
-                  value={form.physical_seat_number}
-                  onChange={(e) =>
-                    setForm({ ...form, physical_seat_number: e.target.value })
-                  }
-                />
-              </div>
+            <div>
+              <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                <Hash size={11} /> {labels.unit} Number *
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={9999}
+                required
+                className={`${inputCls} tabular-nums`}
+                placeholder="e.g. 39"
+                value={form.physical_seat_number}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const match = seats.find((s) => String(s.seat_number) === String(val));
+                  setForm((p) => ({
+                    ...p,
+                    physical_seat_number: val,
+                    seat_id: match ? String(match._id) : p.seat_id,
+                  }));
+                }}
+              />
             </div>
           )}
 

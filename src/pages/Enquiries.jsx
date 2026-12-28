@@ -15,7 +15,8 @@ import {
 } from '../utils.js';
 
 function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
-  const { library, activeBranchId } = useAuth();
+  const { user, library, activeBranchId } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
   const hasReserveNonReserve = Boolean(library?.features?.reserve_non_reserve);
@@ -44,7 +45,7 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
   const defaultDur = Number(plans[0]?.hours || 12);
 
   const [form, setForm] = useState({
-    admission_mode: 'paid', // 'paid' | 'pending'
+    admission_mode: isOwner ? 'paid' : 'pending', // 'paid' | 'pending'
     seat_type: 'reserved',
     seat_id: '',
     physical_seat_number: '',
@@ -63,7 +64,7 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
   const [busy, setBusy] = useState(false);
 
   const nonReservedMode = form.seat_type === 'non_reserved';
-  const isPendingMode = form.admission_mode === 'pending';
+  const isPendingMode = !isOwner || form.admission_mode === 'pending';
 
   useEffect(() => {
     if (nonReservedMode || !activeBranchId) return undefined;
@@ -219,6 +220,11 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-3.5 overflow-y-auto p-5 pb-8">
+          {!isOwner ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+              Staff Entry: Student will be saved as <strong>Pending</strong> until Owner approves.
+            </div>
+          ) : (
           <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
             <button
               type="button"
@@ -239,6 +245,7 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
               Pending / Trial
             </button>
           </div>
+          )}
 
           {hasReserveNonReserve && (
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
@@ -264,49 +271,26 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
           )}
 
           {!nonReservedMode && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className={labelCls}>Quota {labels.unit}</label>
-                {seatsLoading ? (
-                  <div className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs text-slate-400">
-                    <Loader2 size={13} className="animate-spin" /> Loading...
-                  </div>
-                ) : (
-                  <select
-                    className={inputCls}
-                    value={form.seat_id}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      const obj = seats.find((s) => String(s._id || s.id) === String(nextId));
-                      setForm((p) => ({
-                        ...p,
-                        seat_id: nextId,
-                        physical_seat_number: obj ? String(obj.seat_number) : p.physical_seat_number,
-                      }));
-                    }}
-                    required
-                  >
-                    {seats.map((s) => (
-                      <option key={s._id || s.id} value={s._id || s.id}>
-                        {labels.unit} #{s.seat_number}
-                      </option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <div>
-                <label className={labelCls}>Physical Seat #</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={9999}
-                  className={`${inputCls} tabular-nums`}
-                  value={form.physical_seat_number}
-                  onChange={(e) =>
-                    setForm((p) => ({ ...p, physical_seat_number: e.target.value }))
-                  }
-                />
-              </div>
+            <div>
+              <label className={labelCls}>{labels.unit} Number *</label>
+              <input
+                type="number"
+                min={1}
+                max={9999}
+                required
+                className={`${inputCls} tabular-nums`}
+                placeholder="e.g. 12"
+                value={form.physical_seat_number}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const match = seats.find((s) => String(s.seat_number) === String(val));
+                  setForm((p) => ({
+                    ...p,
+                    physical_seat_number: val,
+                    seat_id: match ? String(match._id || match.id) : p.seat_id,
+                  }));
+                }}
+              />
             </div>
           )}
 

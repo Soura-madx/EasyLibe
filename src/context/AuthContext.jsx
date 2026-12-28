@@ -53,7 +53,10 @@ export function AuthProvider({ children }) {
     setBranches([]);
   };
 
-  const can = (perm) => Boolean(user?.role === 'owner' || user?.is_full_access || user?.permissions?.[perm]);
+  const can = (perm) => {
+    if (perm === 'can_renew_fee') return user?.role === 'owner';
+    return Boolean(user?.role === 'owner' || user?.is_full_access || user?.permissions?.[perm]);
+  };
 
   return (
     <AuthContext.Provider

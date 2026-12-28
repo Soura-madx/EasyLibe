@@ -7,7 +7,6 @@ import Navbar from '../components/Navbar.jsx';
 
 const PERM_LABELS = [
   ['can_assign_student', 'Assign New Student'],
-  ['can_renew_fee', 'Collect / Renew Fees'],
   ['can_vacate_student', 'Vacate Student'],
   ['can_reopen_student', 'Reopen Vacated Student'],
   ['can_view_payments', 'View Payments Report'],
@@ -31,7 +30,7 @@ export default function StaffManagement() {
     branch_ids: [],
     permissions: {
       can_assign_student: true,
-      can_renew_fee: true,
+      can_renew_fee: false,
       can_vacate_student: false,
       can_reopen_student: true,
       can_view_payments: false,
