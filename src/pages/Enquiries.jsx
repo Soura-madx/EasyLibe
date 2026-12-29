@@ -4,6 +4,7 @@ import { Loader2, Plus, RefreshCw, Search, X, UserCheck } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../components/Toast.jsx';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from '../components/SplitPaymentInput.jsx';
 import Navbar from '../components/Navbar.jsx';
 import {
   addMonthsInput,
@@ -62,6 +63,7 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
   const [seats, setSeats] = useState([]);
   const [seatsLoading, setSeatsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
 
   const nonReservedMode = form.seat_type === 'non_reserved';
   const isPendingMode = !isOwner || form.admission_mode === 'pending';
@@ -104,7 +106,8 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
   );
 
   const starts = useMemo(() => {
-    if (nonReservedMode || !selectedSeatObj) return [];
+    if (nonReservedMode) return Array.from({ length: 24 }, (_, i) => i);
+    if (!selectedSeatObj) return [];
     return freeStarts(selectedSeatObj.hours || Array(24).fill(null), Number(form.duration_hours));
   }, [nonReservedMode, selectedSeatObj, form.duration_hours]);
 
@@ -125,6 +128,9 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
     }));
   };
 
+  const feeNumNow = Math.max(0, Number(form.fee_amount) || 0);
+  const splitCheck = evaluateSplits(!isPendingMode ? form.payment_mode : 'Cash', paymentSplits, feeNumNow);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!nonReservedMode) {
@@ -138,6 +144,10 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
       }
     }
 
+    if (!isPendingMode && form.payment_mode === 'Split' && !splitCheck.valid) {
+      toast.err(`Split payment must use at least 2 modes and total ${fmtINR(feeNumNow)}.`);
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -157,11 +167,12 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
         name: enquiry.name,
         phone: enquiry.phone,
         notes: form.notes,
-        start_hour: nonReservedMode ? 0 : Number(form.start_hour),
+        start_hour: Number(form.duration_hours) >= 24 ? 0 : Number(form.start_hour),
         duration_hours: Number(form.duration_hours),
         plan_months: Math.max(1, Number(form.plan_months) || 1),
         fee_amount: Math.max(0, Number(form.fee_amount) || 0),
-        payment_mode: form.payment_mode,
+        payment_mode: splitCheck.payment_mode,
+        ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
         admission_mode: isPendingMode ? 'pending' : 'paid',
         join_date: form.join_date,
         expiry_date: form.expiry_date,
@@ -310,7 +321,7 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
               </select>
             </div>
 
-            {!nonReservedMode && Number(form.duration_hours) < 24 && (
+            {Number(form.duration_hours) < 24 && (
               <div>
                 <label className={labelCls}>Time Slot</label>
                 {starts.length === 0 ? (
@@ -355,7 +366,7 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
                 value={form.payment_mode}
                 onChange={(e) => setForm((p) => ({ ...p, payment_mode: e.target.value }))}
               >
-                {['Cash', 'UPI', 'Bank'].map((m) => (
+                {(isPendingMode ? ['Cash', 'UPI', 'Bank'] : ['Cash', 'UPI', 'Bank', 'Split']).map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>
@@ -363,6 +374,14 @@ function ConvertEnquiryModal({ enquiry, onClose, onConverted }) {
               </select>
             </div>
           </div>
+
+          {!isPendingMode && form.payment_mode === 'Split' && (
+            <SplitPaymentInput
+              totalAmount={feeNumNow}
+              splits={paymentSplits}
+              onChange={setPaymentSplits}
+            />
+          )}
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>

@@ -15,6 +15,7 @@ import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
 import StudentDetailModal from './StudentDetailModal.jsx';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 import ShiftBlocksEditor from './ShiftBlocksEditor.jsx';
 import {
   addDaysInput,
@@ -114,6 +115,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
 
   const [form, setForm] = useState(makeInitialForm);
   const [busy, setBusy] = useState(false);
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
 
   useEffect(() => {
     if (!nonReservedMode && seat?.seat_number != null) {
@@ -127,7 +129,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const starts = useMemo(
     () =>
       nonReservedMode
-        ? [0]
+        ? Array.from({ length: 24 }, (_, i) => i)
         : freeStarts(seat?.hours || Array(24).fill(null), Number(form.duration_hours)),
     [nonReservedMode, seat?.hours, form.duration_hours]
   );
@@ -210,6 +212,8 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const feeNum = Math.max(0, Number(form.fee_amount) || 0);
   const discountAmount = form.is_demo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
+  const payableNow = form.is_demo ? feeNum : totalPayable;
+  const splitCheck = evaluateSplits(!isPendingMode ? form.payment_mode : 'Cash', paymentSplits, payableNow);
   const isPendingMode = !isOwner || (!form.is_demo && form.admission_mode === 'pending');
 
   const toggleDemo = (checked) => {
@@ -265,6 +269,10 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
       return;
     }
 
+    if (!isPendingMode && form.payment_mode === 'Split' && !splitCheck.valid) {
+      toast.err(`Split payment must use at least 2 modes and total ${fmtINR(payableNow)}.`);
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -283,10 +291,10 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
         admission_mode: isPendingMode ? 'pending' : 'paid',
         payment_status: isPendingMode ? 'pending' : 'paid',
         duration_hours: effectiveDuration,
-        start_hour: nonReservedMode
-          ? 0
-          : isSplitActive
+        start_hour: isSplitActive
           ? Number(form.shift_blocks[0]?.start_hour ?? 0)
+          : Number(form.duration_hours) >= 24
+          ? 0
           : Number(form.start_hour),
         ...(isSplitActive ? { shift_blocks: form.shift_blocks } : {}),
         plan_months: form.is_demo ? 1 : safeMonths,
@@ -294,7 +302,8 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
         registration_fee: regFeeApplied,
         offer_label: selectedOffer?.offer?.label || '',
         discount_amount: discountAmount,
-        payment_mode: form.payment_mode,
+        payment_mode: splitCheck.payment_mode,
+        ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
         join_date: form.join_date,
         expiry_date: form.expiry_date,
       };
@@ -589,7 +598,7 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                         value={form.duration_hours}
                         onChange={(e) => {
                           const d = Number(e.target.value);
-                          const nextStarts = nonReservedMode ? [0] : freeStarts(seat.hours, d);
+                          const nextStarts = nonReservedMode ? Array.from({ length: 24 }, (_, i) => i) : freeStarts(seat.hours, d);
                           setForm((p) => ({
                             ...p,
                             duration_hours: d,
@@ -613,7 +622,6 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                         }
                       />
                     ) : (
-                      !nonReservedMode &&
                       Number(form.duration_hours) < 24 && (
                         <div>
                           <label className={labelCls}>Time Slot</label>
@@ -737,8 +745,8 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                       <label className={labelCls}>
                         {isPendingMode ? 'Expected Mode' : 'Payment Mode'}
                       </label>
-                      <div className="grid h-10 grid-cols-3 gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
-                        {['Cash', 'UPI', 'Bank'].map((m) => (
+                      <div className={`grid h-10 gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 ${isPendingMode ? 'grid-cols-3' : 'grid-cols-4'}`}>
+                        {(isPendingMode ? ['Cash', 'UPI', 'Bank'] : ['Cash', 'UPI', 'Bank', 'Split']).map((m) => (
                           <button
                             key={m}
                             type="button"
@@ -755,6 +763,14 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                       </div>
                     </div>
                   </div>
+
+                  {!isPendingMode && form.payment_mode === 'Split' && (
+                    <SplitPaymentInput
+                      totalAmount={payableNow}
+                      splits={paymentSplits}
+                      onChange={setPaymentSplits}
+                    />
+                  )}
 
                   {/* Join & Expiry Dates */}
                   <div className="grid grid-cols-2 gap-2.5">
@@ -816,7 +832,8 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
                     type="submit"
                     disabled={
                       busy ||
-                      (!nonReservedMode && !isSplitActive && starts.length === 0)
+                      (!nonReservedMode && !isSplitActive && starts.length === 0) ||
+                      (!isPendingMode && form.payment_mode === 'Split' && !splitCheck.valid)
                     }
                     className={`flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-medium text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       isPendingMode

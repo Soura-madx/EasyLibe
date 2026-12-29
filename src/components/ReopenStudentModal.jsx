@@ -4,6 +4,7 @@ import { X, Loader2, RotateCcw, Clock, Hash, Tag } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 import ShiftBlocksEditor from './ShiftBlocksEditor.jsx';
 import {
   addMonthsInput,
@@ -89,6 +90,7 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
   const [seats, setSeats] = useState([]);
   const [seatsLoading, setSeatsLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
 
   const nonReservedMode = form.seat_type === 'non_reserved';
   const isSplitActive = !nonReservedMode && form.use_split_shift;
@@ -135,7 +137,8 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
   );
 
   const starts = useMemo(() => {
-    if (nonReservedMode || !selectedSeatObj) return [];
+    if (nonReservedMode) return Array.from({ length: 24 }, (_, i) => i);
+    if (!selectedSeatObj) return [];
     return freeStarts(selectedSeatObj.hours || Array(24).fill(null), Number(form.duration_hours));
   }, [nonReservedMode, selectedSeatObj, form.duration_hours]);
 
@@ -217,6 +220,8 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
     }));
   };
 
+  const splitCheck = evaluateSplits(!isPendingMode ? form.payment_mode : 'Cash', paymentSplits, feeNum);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
 
@@ -250,6 +255,10 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
       return;
     }
 
+    if (!isPendingMode && form.payment_mode === 'Split' && !splitCheck.valid) {
+      toast.err(`Split payment must use at least 2 modes and total ${fmtINR(feeNum)}.`);
+      return;
+    }
     setBusy(true);
     try {
       const payload = {
@@ -268,17 +277,18 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
         admission_mode: isPendingMode ? 'pending' : 'paid',
         payment_status: isPendingMode ? 'pending' : 'paid',
         duration_hours: effectiveDuration,
-        start_hour: nonReservedMode
-          ? 0
-          : isSplitActive
+        start_hour: isSplitActive
           ? Number(form.shift_blocks[0]?.start_hour ?? 0)
+          : Number(form.duration_hours) >= 24
+          ? 0
           : Number(form.start_hour),
         ...(isSplitActive ? { shift_blocks: form.shift_blocks } : {}),
         plan_months: safeMonths,
         fee_amount: feeNum,
         offer_label: selectedOffer?.offer?.label || '',
         discount_amount: discountAmount,
-        payment_mode: form.payment_mode,
+        payment_mode: splitCheck.payment_mode,
+        ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
         join_date: form.join_date,
         expiry_date: form.expiry_date,
       };
@@ -463,7 +473,6 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
                 onChange={(nextBlocks) => setForm((p) => ({ ...p, shift_blocks: nextBlocks }))}
               />
             ) : (
-              !nonReservedMode &&
               Number(form.duration_hours) < 24 && (
                 <div>
                   <label className={labelCls}>Time Slot</label>
@@ -561,8 +570,8 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
               <label className={labelCls}>
                 {isPendingMode ? 'Expected Mode' : 'Payment Mode'}
               </label>
-              <div className="grid h-10 grid-cols-3 gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
-                {['Cash', 'UPI', 'Bank'].map((m) => (
+              <div className={`grid h-10 gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5 ${isPendingMode ? 'grid-cols-3' : 'grid-cols-4'}`}>
+                {(isPendingMode ? ['Cash', 'UPI', 'Bank'] : ['Cash', 'UPI', 'Bank', 'Split']).map((m) => (
                   <button
                     key={m}
                     type="button"
@@ -579,6 +588,14 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
               </div>
             </div>
           </div>
+
+          {!isPendingMode && form.payment_mode === 'Split' && (
+            <SplitPaymentInput
+              totalAmount={feeNum}
+              splits={paymentSplits}
+              onChange={setPaymentSplits}
+            />
+          )}
 
           {/* Dates */}
           <div className="grid grid-cols-2 gap-2.5">
@@ -613,7 +630,7 @@ export default function ReopenStudentModal({ student: rawStudent, onClose, onReo
 
           <button
             type="submit"
-            disabled={busy || (!nonReservedMode && !isSplitActive && starts.length === 0)}
+            disabled={busy || (!nonReservedMode && !isSplitActive && starts.length === 0) || (!isPendingMode && form.payment_mode === 'Split' && !splitCheck.valid)}
             className={`flex h-10 w-full items-center justify-center gap-2 rounded-lg text-sm font-medium text-white shadow-xs transition disabled:cursor-not-allowed disabled:opacity-50 ${
               isPendingMode
                 ? 'bg-amber-600 hover:bg-amber-700'

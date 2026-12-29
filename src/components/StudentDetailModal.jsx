@@ -18,10 +18,12 @@ import {
   Save,
   ArrowLeftRight,
   CheckCircle2,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 import {
   applyOffer,
   fmtDate,
@@ -126,6 +128,8 @@ export default function StudentDetailModal({
   const [tab, setTab] = useState('history'); // 'history' | 'renew' | 'shift' | 'edit'
   const [confirmVacate, setConfirmVacate] = useState(false);
   const [vacateBusy, setVacateBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [approveBusy, setApproveBusy] = useState(false);
 
   const plans = useMemo(
@@ -159,6 +163,7 @@ export default function StudentDetailModal({
   const [feeAmount, setFeeAmount] = useState('');
   const [lateFee, setLateFee] = useState('0');
   const [paymentMode, setPaymentMode] = useState('Cash');
+  const [renewSplits, setRenewSplits] = useState(EMPTY_SPLITS);
   const [renewBusy, setRenewBusy] = useState(false);
 
   // Shared Shift/Seat Picker state
@@ -321,9 +326,10 @@ export default function StudentDetailModal({
   );
 
   const availableStarts = useMemo(() => {
+    if (nextSeatType === 'non_reserved') return Array.from({ length: 24 }, (_, i) => i);
     if (!needSeats || !selectedSeatObj || !student) return [];
     return freeStartsForStudent(selectedSeatObj, effectiveDuration, student._id);
-  }, [needSeats, selectedSeatObj, effectiveDuration, student]);
+  }, [nextSeatType, needSeats, selectedSeatObj, effectiveDuration, student]);
 
   useEffect(() => {
     if (
@@ -386,6 +392,7 @@ export default function StudentDetailModal({
   const discountAmount = Math.max(0, baseTotal - (Number(feeAmount) || 0));
   const lateFeeNum = Math.max(0, Number(lateFee) || 0);
   const totalPayable = Math.max(0, Number(feeAmount) || 0) + lateFeeNum;
+  const renewSplitCheck = evaluateSplits(paymentMode, renewSplits, totalPayable);
 
   const handleApprovePayment = async () => {
     if (!student) return;
@@ -422,20 +429,25 @@ export default function StudentDetailModal({
       }
     }
 
+    if (paymentMode === 'Split' && !renewSplitCheck.valid) {
+      toast.err(`Split payment must use at least 2 modes and total ${fmtINR(totalPayable)}.`);
+      return;
+    }
     setRenewBusy(true);
     try {
       const payload = {
         months: safeMonths,
         amount: Math.max(0, Number(feeAmount) || 0),
         late_fee: lateFeeNum,
-        payment_mode: paymentMode,
+        payment_mode: renewSplitCheck.payment_mode,
+        ...(renewSplitCheck.payment_splits ? { payment_splits: renewSplitCheck.payment_splits } : {}),
         offer_label: selectedOfferEntry?.offer?.label || '',
         discount_amount: discountAmount,
         ...(changeShiftInRenew
           ? {
               seat_type: nextSeatType,
               seat_id: nextSeatType === 'reserved' ? nextSeatId : null,
-              start_hour: nextSeatType === 'reserved' ? Number(nextStartHour) : 0,
+              start_hour: Number(nextDuration) >= 24 ? 0 : Number(nextStartHour),
               duration_hours: Number(nextDuration),
             }
           : {}),
@@ -455,6 +467,7 @@ export default function StudentDetailModal({
       );
       await loadDetails();
       setChangeShiftInRenew(false);
+      setRenewSplits(EMPTY_SPLITS);
       setTab('history');
       notifyChanged(res);
     } catch (err) {
@@ -485,7 +498,7 @@ export default function StudentDetailModal({
         body: {
           seat_type: nextSeatType,
           seat_id: nextSeatType === 'reserved' ? nextSeatId : null,
-          start_hour: nextSeatType === 'reserved' ? Number(nextStartHour) : 0,
+          start_hour: Number(nextDuration) >= 24 ? 0 : Number(nextStartHour),
           duration_hours: Number(nextDuration),
           extra_amount: Math.max(0, Number(shiftExtraFee) || 0),
           payment_mode: shiftPayMode,
@@ -556,6 +569,25 @@ export default function StudentDetailModal({
       toast.err(err.message);
     } finally {
       setVacateBusy(false);
+    }
+  };
+
+  const handlePermanentDelete = async () => {
+    if (!student || !isOwner) return;
+    setDeleteBusy(true);
+    try {
+      const res = await api(`/students/${student._id}`, { method: 'DELETE' });
+      toast.ok(`${student.name} permanently deleted.`);
+      setConfirmDelete(false);
+      if (onVacated) onVacated(res);
+      else {
+        notifyChanged(res);
+        onClose();
+      }
+    } catch (err) {
+      toast.err(err.message || 'Could not delete student.');
+    } finally {
+      setDeleteBusy(false);
     }
   };
 
@@ -682,7 +714,7 @@ export default function StudentDetailModal({
         )}
       </div>
 
-      {nextSeatType === 'reserved' && Number(nextDuration) < 24 && (
+      {Number(nextDuration) < 24 && (
         <div>
           <label className={labelCls}>New Time Slot</label>
           {availableStarts.length === 0 ? (
@@ -901,6 +933,53 @@ export default function StudentDetailModal({
                   >
                     <RotateCcw size={13} /> Reopen with Previous Data
                   </button>
+                )}
+
+                {/* Owner-Only Permanent Delete (Active, Pending, or Vacated) */}
+                {student && isOwner && (
+                  <div className="mt-2.5">
+                    {confirmDelete ? (
+                      <div className="rounded-lg border border-rose-300 bg-rose-50 p-2.5">
+                        <p className="text-xs font-medium text-rose-900">
+                          Permanently DELETE <b>{student.name}</b>? This will erase the student and
+                          their payment records forever.
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                          <button
+                            type="button"
+                            disabled={deleteBusy}
+                            onClick={handlePermanentDelete}
+                            className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-rose-600 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                          >
+                            {deleteBusy ? (
+                              <Loader2 size={12} className="animate-spin" />
+                            ) : (
+                              <Trash2 size={12} />
+                            )}
+                            Yes, Delete Forever
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDelete(false)}
+                            className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmVacate(false);
+                          setConfirmDelete(true);
+                        }}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-white py-2 text-xs font-medium text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 size={13} /> Delete Permanently (Owner Only)
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -1141,8 +1220,8 @@ export default function StudentDetailModal({
 
                   <div>
                     <label className={labelCls}>Payment Mode</label>
-                    <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
-                      {['Cash', 'UPI', 'Bank'].map((m) => (
+                    <div className="grid grid-cols-4 gap-1 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
+                      {['Cash', 'UPI', 'Bank', 'Split'].map((m) => (
                         <button
                           key={m}
                           type="button"
@@ -1159,6 +1238,14 @@ export default function StudentDetailModal({
                     </div>
                   </div>
 
+                  {paymentMode === 'Split' && (
+                    <SplitPaymentInput
+                      totalAmount={totalPayable}
+                      splits={renewSplits}
+                      onChange={setRenewSplits}
+                    />
+                  )}
+
                   <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
                     <span className="text-slate-500">
                       {safeMonths} mo · {fmtINR(feeAmount)}
@@ -1173,7 +1260,8 @@ export default function StudentDetailModal({
                     type="submit"
                     disabled={
                       renewBusy ||
-                      (changeShiftInRenew && nextSeatType === 'reserved' && availableStarts.length === 0)
+                      (changeShiftInRenew && nextSeatType === 'reserved' && availableStarts.length === 0) ||
+                      (paymentMode === 'Split' && !renewSplitCheck.valid)
                     }
                     className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 text-sm font-medium text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                   >
