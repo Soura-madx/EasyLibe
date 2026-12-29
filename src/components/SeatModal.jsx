@@ -212,9 +212,9 @@ export default function SeatModal({ seat: initialSeat, nonReservedMode = false, 
   const feeNum = Math.max(0, Number(form.fee_amount) || 0);
   const discountAmount = form.is_demo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
+  const isPendingMode = !isOwner || (!form.is_demo && form.admission_mode === 'pending');
   const payableNow = form.is_demo ? feeNum : totalPayable;
   const splitCheck = evaluateSplits(!isPendingMode ? form.payment_mode : 'Cash', paymentSplits, payableNow);
-  const isPendingMode = !isOwner || (!form.is_demo && form.admission_mode === 'pending');
 
   const toggleDemo = (checked) => {
     if (checked) {
