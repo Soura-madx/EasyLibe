@@ -44,6 +44,37 @@ const WA_STATUS_META = {
   },
 };
 
+
+function compressQrFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const maxDim = 650;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function Settings() {
   const { user, library, setLibrary, branches, setBranches, activeBranchId } = useAuth();
   const toast = useToast();
@@ -67,6 +98,7 @@ export default function Settings() {
   const [form, setForm] = useState({
     name: library?.name || '',
     upi_id: library?.upi_id || '',
+    payment_qr: library?.payment_qr || '',
     registration_fee: library?.registration_fee ?? 0,
     demo_enabled: library?.demo_enabled ?? true,
     demo_days: library?.demo_days ?? 2,
@@ -396,6 +428,48 @@ export default function Settings() {
                 }
               />
             </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-800">Payment QR Code (Optional)</p>
+                <p className="text-[11px] text-slate-500">
+                  Upload your PhonePe / Paytm / BharatPe QR — auto-attached to WhatsApp reminders
+                </p>
+              </div>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const dataUrl = await compressQrFile(file);
+                    setForm((p) => ({ ...p, payment_qr: dataUrl }));
+                  } catch (err) {
+                    toast.err(err.message || 'Could not process QR image');
+                  }
+                }}
+                className="text-xs text-slate-600 file:mr-2.5 file:rounded-lg file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-white hover:file:bg-slate-800"
+              />
+            </div>
+            {form.payment_qr && (
+              <div className="flex items-start gap-3 pt-1">
+                <img
+                  src={form.payment_qr}
+                  alt="Payment QR Preview"
+                  className="h-32 w-32 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                />
+                <button
+                  type="button"
+                  onClick={() => setForm((p) => ({ ...p, payment_qr: '' }))}
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-100"
+                >
+                  Remove QR
+                </button>
+              </div>
+            )}
           </div>
 
           <div className={`grid gap-4 sm:grid-cols-2 ${hasWaAuto ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
